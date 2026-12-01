@@ -26,18 +26,23 @@ class NoteService:
     def add(self, paper_id: int, content: str) -> int:
         if not content.strip():
             raise ValidationError("笔记内容不能为空")
-        nid = self.repo.add(paper_id, content.strip())
-        self._after(paper_id)
+        with self.repo.db.transaction():
+            nid = self.repo.add(paper_id, content.strip())
+            self._reindex(paper_id)
+        self.events.publish(Events.NOTES_CHANGED, paper_id=paper_id)
         return nid
 
     def update(self, note_id: int, paper_id: int, content: str) -> None:
-        self.repo.update(note_id, content.strip())
-        self._after(paper_id)
+        with self.repo.db.transaction():
+            self.repo.update(note_id, content.strip(), paper_id)
+            self._reindex(paper_id)
+        self.events.publish(Events.NOTES_CHANGED, paper_id=paper_id)
 
     def delete(self, note_id: int, paper_id: int) -> None:
-        self.repo.delete(note_id)
-        self._after(paper_id)
-
-    def _after(self, paper_id: int) -> None:
-        self.search.index_notes(paper_id, self.repo.all_text(paper_id))
+        with self.repo.db.transaction():
+            self.repo.delete(note_id, paper_id)
+            self._reindex(paper_id)
         self.events.publish(Events.NOTES_CHANGED, paper_id=paper_id)
+
+    def _reindex(self, paper_id: int) -> None:
+        self.search.index_notes(paper_id, self.repo.all_text(paper_id))

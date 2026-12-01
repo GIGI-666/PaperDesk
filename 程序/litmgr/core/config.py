@@ -9,9 +9,12 @@
 from __future__ import annotations
 
 import json
-import os
+import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from threading import Lock
+
+_SAVE_LOCK = Lock()  # Windows 上同时替换同一个目标文件会产生共享冲突。
 
 
 def project_root() -> Path:
@@ -62,6 +65,11 @@ class AppConfig:
         d = config_dir()
         d.mkdir(parents=True, exist_ok=True)
         target = d / "config.json"
-        tmp = d / "config.json.tmp"
-        tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, target)
+        with tempfile.NamedTemporaryFile(dir=d, prefix="config-", suffix=".tmp", delete=False) as f:
+            tmp = Path(f.name)
+        try:
+            tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+            with _SAVE_LOCK:
+                tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)

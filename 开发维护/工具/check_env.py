@@ -6,6 +6,7 @@ QtWebEngine（Markdown + 公式渲染）、markdown-it-py、KaTeX 资源。
 
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 
@@ -20,10 +21,11 @@ def check(name, fn):
 
 
 def sqlite_trigram():
-    c = sqlite3.connect(":memory:")
-    c.execute("create virtual table t using fts5(a, tokenize='trigram')")
-    c.execute("insert into t values ('文档版面分析')")
-    assert c.execute("select count(*) from t where t match '\"版面分\"'").fetchone()[0] == 1
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("create virtual table t using fts5(a, tokenize='trigram')")
+        db.execute("insert into t values ('文档版面分析')")
+        if db.execute("select count(*) from t where t match '\"版面分\"'").fetchone()[0] != 1:
+            raise ValueError("SQLite trigram 未能匹配中文测试词")
     return f"SQLite {sqlite3.sqlite_version}"
 
 
@@ -51,7 +53,9 @@ def md():
 
 def katex():
     d = Path(__file__).resolve().parents[2] / "程序/litmgr/assets/katex"
-    assert (d / "katex.min.js").exists(), f"缺少 {d / 'katex.min.js'}"
+    for name in ("katex.min.js", "katex.min.css"):
+        if not (d / name).is_file():
+            raise FileNotFoundError(f"缺少 {d / name}")
 
 
 if __name__ == "__main__":

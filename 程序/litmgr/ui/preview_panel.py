@@ -67,6 +67,6 @@ class PreviewPanel(QWidget):
         files = self.ctx.files.list(paper_id)
         if files:
             parts.append("<hr><p><b>文件</b><br>" + "<br>".join(
-                f"[{KIND_LABELS[f.kind]}{('/' + f.subtype) if f.subtype else ''}] "
+                f"[{KIND_LABELS[f.kind]}{('/' + h.escape(f.subtype)) if f.subtype else ''}] "
                 f"{h.escape(f.display_name)}" for f in files) + "</p>")
         return "".join(parts)

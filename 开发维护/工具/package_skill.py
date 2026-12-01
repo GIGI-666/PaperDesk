@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import zipfile
 
@@ -25,9 +26,11 @@ def package(source: Path, output: Path) -> int:
     if output.is_relative_to(source):
         raise ValueError("输出 ZIP 必须放在技能源码目录外")
     # 安装目录使用技能清单中的标识，让 PaperDesk 与原项目的技能可同时安装。
-    header = manifest.read_text(encoding="utf-8").split("---", 2)
-    name = re.search(r"^name: ([a-z0-9]+(?:-[a-z0-9]+)*)$", header[1], re.M) if len(header) == 3 else None
-    package_dir = Path(name.group(1) if name else source.name)
+    text = manifest.read_text(encoding="utf-8-sig")
+    header = re.match(r"^---[ \t]*\n(.*?)^---[ \t]*$", text, re.M | re.S)
+    name = re.search(r"""^name:[ \t]*(['"]?)([a-z0-9]+(?:-[a-z0-9]+)*)\1[ \t]*$""",
+                     header.group(1), re.M) if header else None
+    package_dir = Path(name.group(2) if name else source.name)
     files = sorted(p for p in source.rglob("*") if p.is_file()
                    and not {"__pycache__", ".git"}.intersection(p.relative_to(source).parts)
                    and p.suffix != ".pyc")
@@ -36,7 +39,14 @@ def package(source: Path, output: Path) -> int:
         archive = Path(temp) / "skill.zip"
         with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
             for file in files:
-                z.write(file, arcname=(package_dir / file.relative_to(source)).as_posix())
+                # ZIP 的时间戳和权限不依赖检出目录，源码相同即可生成相同包。
+                entry = zipfile.ZipInfo((package_dir / file.relative_to(source)).as_posix())
+                entry.create_system = 3
+                entry.external_attr = 0o100644 << 16
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.file_size = file.stat().st_size
+                with file.open("rb") as src, z.open(entry, "w") as dst:
+                    shutil.copyfileobj(src, dst)
         with zipfile.ZipFile(archive) as z:
             if z.testzip() is not None or len(z.namelist()) != len(files):
                 raise ValueError("技能 ZIP 完整性检查失败")

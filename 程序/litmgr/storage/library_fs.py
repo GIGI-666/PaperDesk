@@ -17,10 +17,12 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
+import tempfile
 from pathlib import Path
+from typing import Callable
 
 from ..core.models import KIND_ATTACHMENT, KIND_CARD, KIND_PDF, KIND_TRANSLATION
+from ..core.errors import ValidationError
 from ..core.textutil import decode_text, safe_filename
 
 KIND_DIRS = {
@@ -41,63 +43,86 @@ def sha256_of(path: Path) -> str:
 
 class LibraryFS:
     def __init__(self, root: Path | str) -> None:
-        self.root = Path(root)
+        self.root = Path(root).resolve()
         self.db_dir = self.root / "db"
         self.papers_dir = self.root / "papers"
         self.backups_dir = self.root / "backups"
         for d in (self.db_dir, self.papers_dir, self.backups_dir):
+            if d.resolve() != d:
+                raise ValidationError(f"文献库子目录必须位于库内：{d}")
             d.mkdir(parents=True, exist_ok=True)
 
     @property
     def db_path(self) -> Path:
-        return self.db_dir / "litmgr.db"
+        return self.abs_path("db/litmgr.db")
 
     def abs_path(self, rel_path: str) -> Path:
         """库内相对路径 -> 绝对路径。"""
-        return self.root / rel_path
+        path = self.root / rel_path
+        if Path(rel_path).anchor or path.resolve() != path or not path.is_relative_to(self.root):
+            raise ValidationError(f"库内路径无效：{rel_path}")
+        return path
 
-    def add_file(self, paper_id: int, kind: str, src: Path | str) -> tuple[str, str]:
+    def add_file(self, paper_id: int, kind: str, src: Path | str, *,
+                 on_created: Callable[[str], None] | None = None) -> tuple[str, str]:
         """把外部文件复制进该论文目录。返回 (库内相对路径(POSIX 风格), sha256)。
 
-        文件名 = 原名主干(截断) + 哈希前 8 位，既可读又避免重名与 Windows 路径过长。
+        原名主干和内容哈希生成库内文件名；兼容历史八位哈希文件名。
         """
         src = Path(src)
-        digest = sha256_of(src)
         stem = safe_filename(src.stem, limit=40, default="file")
-        target_dir = self.papers_dir / str(paper_id) / KIND_DIRS[kind]
+        target_dir = self.abs_path(f"papers/{int(paper_id)}/{KIND_DIRS[kind]}")
         target_dir.mkdir(parents=True, exist_ok=True)
-        target = target_dir / f"{stem}_{digest[:8]}{src.suffix.lower()}"
-        # 目标已存在时只有大小一致才复用；否则可能是上次复制中断留下的半截文件，重新复制
-        if not target.exists() or target.stat().st_size != src.stat().st_size:
-            tmp = target.with_name(target.name + ".part")
-            shutil.copy2(src, tmp)
-            tmp.replace(target)    # 先复制到临时名再改名：中断时不会留下看似完整的半截文件
-        return target.relative_to(self.root).as_posix(), digest
+        with tempfile.NamedTemporaryFile(dir=target_dir, suffix=".part", delete=False) as staged:
+            temp = Path(staged.name)
+        try:
+            digest = hashlib.sha256()
+            with src.open("rb") as source, temp.open("wb") as output:
+                for chunk in iter(lambda: source.read(1 << 20), b""):
+                    output.write(chunk)
+                    digest.update(chunk)
+            hexdigest = digest.hexdigest()
+            suffix = src.suffix.lower()
+            target = target_dir / f"{stem}_{hexdigest[:8]}{suffix}"
+            self.abs_path(target.relative_to(self.root))
+            existing_hash = sha256_of(target) if target.exists() else None
+            if existing_hash and existing_hash != hexdigest and existing_hash[:8] == hexdigest[:8]:
+                # 合法文件的八位前缀碰撞时保留原件；损坏或截断的同名副本可原地修复。
+                target = target_dir / f"{stem}_{hexdigest}{suffix}"
+                self.abs_path(target.relative_to(self.root))
+                existing_hash = sha256_of(target) if target.exists() else None
+            rel = target.relative_to(self.root).as_posix()
+            if existing_hash != hexdigest:
+                temp.replace(target)
+            if existing_hash is None and on_created:
+                on_created(rel)
+            return rel, hexdigest
+        finally:
+            temp.unlink(missing_ok=True)
+            self._prune_empty_parents(target_dir)
 
     def remove_file(self, rel_path: str) -> None:
         p = self.abs_path(rel_path)
-        if p.exists():
-            p.unlink()
+        if self.papers_dir not in p.parents:
+            raise ValidationError("只允许移除 papers 目录中的论文文件")
+        p.unlink(missing_ok=True)
+        self._prune_empty_parents(p.parent)
+
+    def _prune_empty_parents(self, directory: Path) -> None:
+        while self.papers_dir in directory.parents:
+            try:
+                directory.rmdir()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                break
+            directory = directory.parent
 
     def iter_library_files(self):
         """遍历 papers/ 下的所有文件，产出 (绝对路径, 库内相对路径)。"""
         for p in self.papers_dir.rglob("*"):
             if p.is_file():
                 yield p, p.relative_to(self.root).as_posix()
-
-    def prune_empty_dirs(self) -> None:
-        """删除 papers/ 下已经空了的子目录（自底向上）。"""
-        for d in sorted((x for x in self.papers_dir.rglob("*") if x.is_dir()),
-                        key=lambda x: len(x.parts), reverse=True):
-            try:
-                d.rmdir()
-            except OSError:
-                pass    # 非空就保留
-
-    def remove_paper_dir(self, paper_id: int) -> None:
-        d = self.papers_dir / str(paper_id)
-        if d.exists():
-            shutil.rmtree(d, ignore_errors=True)
 
     def read_text(self, rel_path: str) -> str:
         """读取库内文本文件（翻译 md、卡片 txt），自动处理常见编码。"""

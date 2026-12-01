@@ -21,6 +21,7 @@ class NotePanel(QWidget):
     def __init__(self, ctx: AppContext, paper_id: int, parent=None) -> None:
         super().__init__(parent)
         self.ctx, self.paper_id = ctx, paper_id
+        self._selecting = False
         self._current_id: int | None = None
         self._baseline = ""        # 编辑框里“已保存/刚载入”的文本，用来判断有没有未保存的修改
         lay = QVBoxLayout(self)
@@ -37,6 +38,10 @@ class NotePanel(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
+        if self._selecting:
+            # QListWidget 正在处理选择信号，不能在回调中删除它传入的列表项。
+            QTimer.singleShot(0, self, self.refresh)
+            return
         keep = self._current_id
         self.list.blockSignals(True)
         self.list.clear()
@@ -48,6 +53,16 @@ class NotePanel(QWidget):
             if n.id == keep:
                 self.list.setCurrentItem(it)
         self.list.blockSignals(False)
+        if keep is not None:
+            selected = self.list.currentItem()
+            if selected is None:
+                # 其他窗口删掉了这条笔记，有未保存的文字时把它保留为新草稿。
+                self._show(None, self.edit.toPlainText() if self._dirty() else "")
+                self._baseline = ""
+            elif not self._dirty():
+                content = selected.data(Qt.UserRole)[1]
+                if self.edit.toPlainText() != content:
+                    self._show(keep, content)
 
     # ---------- 未保存修改的处理 ----------
     def _dirty(self) -> bool:
@@ -74,29 +89,24 @@ class NotePanel(QWidget):
         self._baseline = content
         self.edit.setPlainText(content)
 
+    @guarded
     def _on_select(self, cur, _prev) -> None:
         if cur is None:
             return
         new_id, content = cur.data(Qt.UserRole)
         if self._dirty():
-            # 先保存正在编辑的内容再切换。保存会触发列表刷新，所以延后到本次信号处理结束之后
-            pending = (self._current_id, self.edit.toPlainText())
-            QTimer.singleShot(0, self, lambda: self._save_then_show(pending, new_id))
-            return
+            self._selecting = True
+            try:
+                self._write(self._current_id, self.edit.toPlainText())
+            finally:
+                self._selecting = False
         self._show(new_id, content)
-
-    @guarded
-    def _save_then_show(self, pending: tuple[int | None, str], new_id: int) -> None:
-        self._current_id = new_id          # 让刷新后的列表保持选中目标笔记
-        self._write(*pending)
-        note = next((n for n in self.ctx.notes.list(self.paper_id) if n.id == new_id), None)
-        self._show(new_id, note.content if note else "")
 
     # ---------- 按钮 ----------
     def new_note(self) -> None:
         self.flush()
         self._show(None, "")
-        self.list.clearSelection()
+        self.list.setCurrentItem(None)
         self.edit.setFocus()
 
     @guarded
@@ -104,6 +114,7 @@ class NotePanel(QWidget):
         text = self.edit.toPlainText()
         self._current_id = self._write(self._current_id, text)
         self._baseline = text
+        self.refresh()  # 新建笔记的编号在服务返回后才可用于选中对应列表项。
 
     @guarded
     def delete(self) -> None:

@@ -21,6 +21,12 @@
 
 程序分为 `ui → services → storage → core`，`importers` 只依赖 `core`。窗口通过服务访问数据，SQL 由存储层维护。`services/app_context.py` 创建并连接各仓库和服务。服务修改数据后发布 `Events` 事件，窗口订阅相关事件并在关闭时取消订阅。各模块的职责见[模块清单](planning/03_模块清单.md)。
 
+| 要改的行为 | 从哪里入手 |
+| --- | --- |
+| 公式、表格的 HTML 或页面样式 | `ui/markdown_page.py` 可单独调用。滚动、缩放和导航由 `ui/md_viewer.py` 管理。 |
+| 备份能否恢复 | `storage/backup_store.py` 校验 SQLite 副本和表结构。`services/backup_service.py` 负责保留策略、恢复和回退。 |
+| 论文文件配对或导入决策 | 配对规则在 `importers/file_pairing.py`，按勾选项汇总字段和逐篇提交的逻辑在 `services/import_service.py`。桌面向导与技能导入共用服务。 |
+
 ## 改动数据或界面时
 
 - 多步写入放入同一个 `Database.transaction()` 中，中途失败时一起回滚。增加数据表，在 `程序/litmgr/storage/migrations/` 添加下一序号的 SQL 文件。已有迁移的编号和内容应保留。升级及恢复流程见[数据库设计](planning/02_数据库设计.md)。

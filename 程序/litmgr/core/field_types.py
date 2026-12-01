@@ -17,7 +17,9 @@
 
 from __future__ import annotations
 
+import math
 import re
+from datetime import date
 from typing import Any
 
 from .registry import Registry
@@ -138,7 +140,8 @@ class TagsType(FieldType):
 
 def _to_float(s: str) -> float | None:
     try:
-        return float(s)
+        value = float(s)
+        return value if math.isfinite(value) else None
     except (TypeError, ValueError):
         return None
 
@@ -162,10 +165,7 @@ class NumberType(_NumericOrderMixin, FieldType):
 
     def parse(self, raw, options=None):
         text = (raw or "").strip()
-        try:
-            return text, float(text)
-        except ValueError:
-            return text, None  # 如 “10+5”，保留原文
+        return text, _to_float(text)
 
     def sort_key(self, value_text, value_json):
         return value_json if value_json is not None else float("inf")
@@ -187,9 +187,11 @@ class DateType(FieldType):
         text = (raw or "").strip()
         if m := _DATE_FULL.match(text):
             y, mo, d = (int(x) for x in m.groups())
-            if 1 <= mo <= 12 and 1 <= d <= 31:
-                norm = f"{y:04d}-{mo:02d}-{d:02d}"
-                return norm, norm
+            try:
+                norm = date(y, mo, d).isoformat()
+            except ValueError:
+                return text, None
+            return norm, norm
         elif m := _DATE_MONTH.match(text):
             y, mo = (int(x) for x in m.groups())
             if 1 <= mo <= 12:
@@ -211,11 +213,11 @@ class RatingType(_NumericOrderMixin, FieldType):
 
     def parse(self, raw, options=None):
         text = (raw or "").strip()
-        try:
-            n = max(0, min(5, int(float(text))))
-        except ValueError:
+        number = _to_float(text)
+        if number is None:
             return text, None
-        return (str(n), n) if text != "" else ("", None)
+        n = max(0, min(5, int(number)))
+        return str(n), n
 
     def sort_key(self, value_text, value_json):
         return value_json if value_json is not None else -1

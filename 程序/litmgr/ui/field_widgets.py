@@ -53,7 +53,6 @@ class FieldEditor(QWidget):
 
     def accept_normalized(self, text: str) -> None:
         """服务层返回规范化后的值（如日期格式化）时回写显示，同时更新“已提交”基准。"""
-        self._last = text
         self.set_text(text)
 
 

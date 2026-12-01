@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 _MIGRATION_RE = re.compile(r"^(\d{4})_.*\.sql$")
@@ -40,8 +40,14 @@ class Database:
         self.conn = sqlite3.connect(self.path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self._depth = 0
-        self._configure()
-        self.migrate()
+        self._committed: list[Callable[[], None]] = []
+        self._rolled_back: list[Callable[[], None]] = []
+        try:
+            self._configure()
+            self.migrate()
+        except BaseException:
+            self.conn.close()
+            raise
 
     def _configure(self) -> None:
         """连接级设置。整库被替换（如恢复备份）后也要重新执行。"""
@@ -73,6 +79,8 @@ class Database:
             if (m := _MIGRATION_RE.match(p.name))
         )
         pending = [(v, p) for v, p in scripts if v > current]
+        if current > max((v for v, _ in scripts), default=0):
+            raise ValueError(f"当前程序无法打开版本为 {current} 的新数据库")
         if not pending:
             return
         if current > 0:
@@ -92,7 +100,7 @@ class Database:
         if self.backup_dir is None or self.path == ":memory:":
             return
         self.backup_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S.%f")
         target = self.backup_dir / f"litmgr_{stamp}_premigrate_v{from_version}.db"
         self.conn.commit()
         dst = sqlite3.connect(target)
@@ -109,32 +117,60 @@ class Database:
         return self.conn.execute(sql, tuple(params)).fetchone()
 
     def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
-        cur = self.conn.execute(sql, tuple(params))
-        if self._depth == 0:
-            self.conn.commit()
-        return cur
+        with self.conn if self._depth == 0 else nullcontext():
+            return self.conn.execute(sql, tuple(params))
 
     def executemany(self, sql: str, rows: Iterable[Iterable[Any]]) -> None:
-        self.conn.executemany(sql, rows)
-        if self._depth == 0:
-            self.conn.commit()
+        with self.conn if self._depth == 0 else nullcontext():
+            self.conn.executemany(sql, rows)
+
+    def on_commit(self, callback: Callable[[], None]) -> None:
+        """最外层提交后再执行文件删除；当前没有事务时立即执行。"""
+        if self._depth:
+            self._committed.append(callback)
+        else:
+            callback()
+
+    def on_rollback(self, callback: Callable[[], None]) -> None:
+        """当前操作被撤销时清理本次新建的文件。"""
+        if self._depth:
+            self._rolled_back.append(callback)
+
+    @staticmethod
+    def _finish_callbacks(callbacks: Iterable[Callable[[], None]]) -> None:
+        """按栈顺序清理。某个附件清理失败时仍尝试其余回调，并向调用方报告错误。"""
+        with ExitStack() as stack:
+            for callback in callbacks:
+                stack.callback(callback)
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
-        """事务上下文，可嵌套；最外层成功提交、异常回滚。"""
+        """使用保存点隔离嵌套操作，最外层提交后执行配套的文件操作。"""
+        name = f"paperdesk_{self._depth}"
+        commit_start, rollback_start = len(self._committed), len(self._rolled_back)
+        self.conn.execute(f"SAVEPOINT {name}")
         self._depth += 1
         try:
             yield
+            self.conn.execute(f"RELEASE {name}")
         except BaseException:
-            self._depth -= 1
-            if self._depth == 0:
-                self.conn.rollback()
+            if self.conn.in_transaction:
+                self.conn.execute(f"ROLLBACK TO {name}")
+                self.conn.execute(f"RELEASE {name}")
+            callbacks = self._rolled_back[rollback_start:]
+            del self._rolled_back[rollback_start:]
+            del self._committed[commit_start:]
+            self._finish_callbacks(callbacks)
             raise
-        else:
+        finally:
             self._depth -= 1
-            if self._depth == 0:
-                self.conn.commit()
+        if self._depth == 0:
+            callbacks, self._committed = self._committed, []
+            self._rolled_back.clear()
+            self._finish_callbacks(reversed(callbacks))
 
     def close(self) -> None:
-        self.conn.commit()
-        self.conn.close()
+        try:
+            self.conn.commit()
+        finally:
+            self.conn.close()

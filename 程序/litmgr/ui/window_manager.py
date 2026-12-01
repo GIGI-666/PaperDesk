@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
 
 from ..services.app_context import AppContext
@@ -48,7 +49,8 @@ class WindowManager:
 
     @staticmethod
     def _raise(win: QWidget) -> QWidget:
-        win.showNormal()
+        if win.isMinimized():
+            win.setWindowState(win.windowState() & ~Qt.WindowMinimized)
         win.raise_()
         win.activateWindow()
         return win
@@ -60,8 +62,14 @@ class WindowManager:
         win = MainWindow(self.ctx, self, config)
         if self.main_window is None:
             self.main_window = win
-            win.closed.connect(lambda: setattr(self, "main_window", None))
-        return self._track(win)
+        self._track(win)
+        win.closed.connect(lambda: self._main_closed(win))
+        return win
+
+    def _main_closed(self, win: QWidget) -> None:
+        if self.main_window is win:
+            from .main_window import MainWindow
+            self.main_window = next((w for w in self._windows if isinstance(w, MainWindow)), None)
 
     def open_detail(self, paper_id: int, force_new: bool = False) -> QWidget:
         from .detail_window import DetailWindow

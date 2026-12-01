@@ -65,7 +65,9 @@ class NavPanel(QTreeWidget):
         for v in org.views():
             self._items[("view", v.id)] = node(views, v.name, ("view", v.id))
         self.expandAll()
-        self.setCurrentItem(self._items.get(self.current_nav) or self._items[ALL])
+        if self.current_nav not in self._items:
+            self.current_nav = ALL
+        self.setCurrentItem(self._items[self.current_nav])
         self.blockSignals(False)
 
     def select_all(self) -> None:

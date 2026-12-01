@@ -40,15 +40,8 @@ def png_bytes(image: QImage) -> bytes:
     return bytes(buffer.data())
 
 
-def build_icon(source: Path, output: Path, preview: Path) -> None:
-    """生成 512px PNG、九尺寸 ICO 和预览；目录自动建立。"""
-    renderer = QSvgRenderer(str(source))
-    if not renderer.isValid():
-        raise ValueError(f"无效 SVG：{source}")
-    output.mkdir(parents=True, exist_ok=True)
-    master = render_icon(renderer, 512)
-    if not master.save(str(output / "app-icon.png")):
-        raise OSError("无法写入主 PNG 图标")
+def _write_ico(renderer: QSvgRenderer, destination: Path) -> None:
+    """为每个 Windows 显示尺寸单独渲染，并写入同一份 ICO。"""
     frames = [(size, png_bytes(render_icon(renderer, size))) for size in SIZES]
     offset = 6 + len(frames) * 16
     directory = bytearray(struct.pack("<HHH", 0, 1, len(frames)))
@@ -56,21 +49,21 @@ def build_icon(source: Path, output: Path, preview: Path) -> None:
         dimension = size if size < 256 else 0
         directory.extend(struct.pack("<BBBBHHII", dimension, dimension, 0, 0, 1, 32, len(payload), offset))
         offset += len(payload)
-    (output / "app-icon.ico").write_bytes(bytes(directory) + b"".join(payload for _, payload in frames))
+    destination.write_bytes(directory + b"".join(payload for _, payload in frames))
 
-    # 预览兼顾应用图标大图和标题栏/任务栏实际尺寸，浅深背景各展示一次。
+
+def _write_preview(renderer: QSvgRenderer, master: QImage, preview: Path) -> None:
+    """在浅色与深色背景上展示图标的实际像素尺寸。"""
     sheet = QImage(880, 480, QImage.Format_ARGB32_Premultiplied)
-    sheet.fill(QColor("#F3F6FB"))
+    sheet.fill(QColor("#FAF4E9"))
     painter = QPainter(sheet)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setFont(QFont("Microsoft YaHei UI", 18, QFont.DemiBold))
-    painter.setPen(QColor("#18315C"))
-    painter.drawText(36, 45, "litmgr  ·  文献管理系统")
+    painter.setPen(QColor("#593821"))
+    painter.drawText(36, 45, "PaperDesk")
     painter.drawImage(QRectF(35, 86, 285, 285), master)
     painter.setFont(QFont("Microsoft YaHei UI", 10))
-    painter.setPen(QColor("#5B6B82"))
-    painter.drawText(58, 411, "文献叠页  /  L 形版面  /  书签")
-    for top, color, ink in ((86, "#FFFFFF", "#4D5F7A"), (257, "#172338", "#C1CEE1")):
+    for top, color, ink in ((86, "#FFFFFF", "#624E3D"), (257, "#302A27", "#EDDCC8")):
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(color))
         painter.drawRoundedRect(QRectF(355, top, 488, 148), 18, 18)
@@ -84,6 +77,19 @@ def build_icon(source: Path, output: Path, preview: Path) -> None:
     preview.parent.mkdir(parents=True, exist_ok=True)
     if not sheet.save(str(preview)):
         raise OSError("无法写入图标预览")
+
+
+def build_icon(source: Path, output: Path, preview: Path) -> None:
+    """以同一矢量源生成应用 PNG、九尺寸 ICO 和浅深背景预览。"""
+    renderer = QSvgRenderer(str(source))
+    if not renderer.isValid():
+        raise ValueError(f"无效 SVG：{source}")
+    output.mkdir(parents=True, exist_ok=True)
+    master = render_icon(renderer, 512)
+    if not master.save(str(output / "app-icon.png")):
+        raise OSError("无法写入主 PNG 图标")
+    _write_ico(renderer, output / "app-icon.ico")
+    _write_preview(renderer, master, preview)
 
 
 def main() -> None:

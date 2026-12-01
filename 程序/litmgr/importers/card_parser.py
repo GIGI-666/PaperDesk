@@ -120,14 +120,17 @@ def _merge_duplicates(entries: list[CardEntry]) -> list[CardEntry]:
     """同一已知字段重复出现：内容相同则忽略，不同则追加；其余原样保留顺序。"""
     out: list[CardEntry] = []
     seen: dict[int, CardEntry] = {}
+    contents: dict[int, set[str]] = {}
     for e in entries:
         if e.field_id is not None and e.field_id in seen:
             first = seen[e.field_id]
-            if e.content and normalize_label(e.content) != normalize_label(first.content):
+            if e.content and e.content not in contents[e.field_id]:
                 first.content = (first.content + "\n" + e.content).strip()
+                contents[e.field_id].add(e.content)
             continue
         if e.field_id is not None:
             seen[e.field_id] = e
+            contents[e.field_id] = {e.content}
         if e.label == "" and not e.content:
             continue
         out.append(e)

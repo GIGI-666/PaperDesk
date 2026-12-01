@@ -45,7 +45,13 @@ class AppContext:
         self.events = EventBus()
         self.fs = LibraryFS(library_path)
         self.db = Database(self.fs.db_path, backup_dir=self.fs.backups_dir)
+        try:
+            self._init_services()
+        except BaseException:
+            self.db.close()
+            raise
 
+    def _init_services(self) -> None:
         # 仓库（storage）
         field_repo = FieldRepo(self.db)
         paper_repo = PaperRepo(self.db)

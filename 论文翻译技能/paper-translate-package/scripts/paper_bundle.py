@@ -10,8 +10,10 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -87,6 +89,24 @@ def write_json(path: Path, value) -> None:
     temp.replace(path)
 
 
+@contextmanager
+def lock_work(work: Path):
+    """串行处理同一工作目录的修改或发布。退出或进程中断后，操作系统释放锁。"""
+    with (work / ".update.lock").open("a+b") as stream:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError) as exc:
+            # Windows 的字节范围锁冲突返回 EACCES。
+            raise ValueError("工作目录正在使用，请稍后重试本次操作") from exc
+        yield
+
+
 def no_duplicate_keys(pairs):
     """拒绝 JSON 重复键，防止同一字段后值静默覆盖前值。"""
     out = {}
@@ -106,10 +126,13 @@ def load_work(path: str) -> tuple[Path, dict]:
     """加载本工具建立的工作目录，检查清单版本与前缀。"""
     work = Path(path).resolve()
     data = load_json(work / "manifest.json")
-    if data.get("version") != 1 or safe_stem(data["stem"]) != data["stem"]:
+    if not isinstance(data, dict) or data.get("version") != 1 or safe_stem(data["stem"]) != data["stem"]:
         raise ValueError("不支持的工作清单版本或无效文件名前缀")
     if data.get("naming") == "translated-title" and data["stem"] != safe_stem(data["title_zh"]):
         raise ValueError("文件名前缀与已确认的论文中文标题不一致")
+    if not isinstance(data.get("sources"), dict) or set(data["sources"]) not in (
+            {"main"}, {"main", "supplement"}):
+        raise ValueError("工作清单缺少正文 PDF 或含有未知来源")
     return work, data
 
 
@@ -321,8 +344,8 @@ def finalize(args) -> dict:
         document += "\n\n".join(read_text(local_file(work, p["path"])).strip() for p in parts) + "\n\n"
     with tempfile.TemporaryDirectory(prefix=".paper-final-", dir=root) as temporary:
         stage = Path(temporary)
-        folder = stage / stem
-        folder.mkdir()
+        folder = stage / "contents" / stem
+        folder.mkdir(parents=True)
         names = []
         for kind, source in data["sources"].items():
             name = stem + ("补充材料" if kind == "supplement" else "") + ".pdf"
@@ -343,7 +366,12 @@ def finalize(args) -> dict:
             if z.testzip() is not None or set(z.namelist()) != {f"{stem}/{name}" for name in names}:
                 raise ValueError("ZIP 完整性或文件集合不匹配")
         folder.rename(target)
-        packed.rename(archive)
+        try:
+            packed.rename(archive)
+        except OSError:
+            # 两个成品在同一文件系统内发布。第二次重命名失败时收回本次移出的目录，允许重试。
+            target.rename(folder)
+            raise
     return {"folder": str(target), "zip": str(archive), "files": names,
             "field_count": len(data["fields"]), "supplement": "supplement" in data["sources"]}
 
@@ -395,7 +423,9 @@ def main() -> int:
         p.set_defaults(handler=handler)
     args = parser.parse_args()
     try:
-        result = args.handler(args)
+        changes_work = args.command in {"add-part", "write-card", "finalize"}
+        with lock_work(Path(args.work)) if changes_work else nullcontext():
+            result = args.handler(args)
     except (ValueError, OSError, KeyError, TypeError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2

@@ -45,12 +45,12 @@ class OrganizeService:
         if t:
             return t
         tid = self.repo.add_tag(name)
-        self.events.publish(Events.ORGANIZE_CHANGED)
+        self.repo.db.on_commit(lambda: self.events.publish(Events.ORGANIZE_CHANGED))
         return Tag(tid, name)
 
     def tag_papers(self, paper_ids: list[int], name: str) -> None:
-        t = self.get_or_create_tag(name)
         with self.repo.db.transaction():
+            t = self.get_or_create_tag(name)
             for pid in paper_ids:
                 self.repo.attach_tag(pid, t.id)
         for pid in paper_ids:
@@ -63,7 +63,10 @@ class OrganizeService:
         self.events.publish(Events.ORGANIZE_CHANGED)
 
     def rename_tag(self, tag_id: int, name: str) -> None:
-        self._guard(lambda: self.repo.rename_tag(tag_id, name.strip()), "标签")
+        name = name.strip()
+        if not name:
+            raise ValidationError("标签名不能为空")
+        self._guard(lambda: self.repo.rename_tag(tag_id, name), "标签")
         self.events.publish(Events.ORGANIZE_CHANGED)
 
     def delete_tag(self, tag_id: int) -> None:
@@ -90,7 +93,10 @@ class OrganizeService:
         return cid
 
     def rename_collection(self, cid: int, name: str) -> None:
-        self._guard(lambda: self.repo.rename_collection(cid, name.strip()), "分组")
+        name = name.strip()
+        if not name:
+            raise ValidationError("分组名不能为空")
+        self._guard(lambda: self.repo.rename_collection(cid, name), "分组")
         self.events.publish(Events.ORGANIZE_CHANGED)
 
     def delete_collection(self, cid: int) -> None:

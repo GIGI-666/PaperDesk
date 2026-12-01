@@ -13,7 +13,7 @@
     - 任何一篇出错不影响其他篇，错误汇总在 ImportResult.errors。
 【依赖】importers.*、services.field_service / paper_service / file_service / pending_service /
     organize_service（只通过服务，不直接碰仓库）。
-【被谁调用】ui.import_wizard。
+【被谁调用】ui.import_wizard、论文翻译技能的导入脚本。
 【扩展点】新增导入来源（如 BibTeX）：写一个新 importer 产出同样的 ImportPlan 即可复用 execute。
 """
 
@@ -122,7 +122,7 @@ class ImportService:
         existing = self._existing_index(title_f, title_en_f, arxiv_f)
 
         items: list[ImportItem] = []
-        unknown: dict[str, UnknownLabel] = {}
+        batch_keys: set[tuple[str, str]] = set()
         for g in groups:
             parsed = None
             warnings: list[str] = []
@@ -150,18 +150,35 @@ class ImportService:
                 warnings.append("卡片内容全为空（可能是空白模板），默认跳过")
 
             ax = _arxiv_of(text_of(arxiv_f)) or g.arxiv_hint
-            dup = None
-            if ax and ("arxiv", ax) in existing:
-                dup = existing[("arxiv", ax)]
-            elif ("title", normalize_label(title_s)) in existing and normalize_label(title_s):
-                dup = existing[("title", normalize_label(title_s))]
+            keys = [("arxiv", ax)] if ax else []
+            for value in (title_s, text_of(title_en_f)):
+                if value.strip():
+                    keys.append(("title", normalize_label(value.strip().splitlines()[0])))
+            dup = next((existing[key] for key in keys if key in existing), None)
             if dup:
                 item.duplicate_of, item.action = dup, "skip"
                 warnings.append(f"与已有论文重复（#{dup}），默认跳过")
+            if item.action == "import":
+                if any(key in batch_keys for key in keys):
+                    item.action = "skip"
+                    warnings.append("与本批前面的论文标题或 arXiv 号相同，默认跳过")
+                else:
+                    batch_keys.update(keys)
             items.append(item)
 
-            if parsed:
-                for e in parsed.unknown_labels():
+        return ImportPlan(items, self._collect_unknown(items))
+
+    def selected_unknown(self, items: list[ImportItem]) -> list[UnknownLabel]:
+        """汇总用户本次选择导入的卡片所含未知标签。"""
+        return self._collect_unknown([item for item in items if item.action == "import"])
+
+    @staticmethod
+    def _collect_unknown(items: list[ImportItem]) -> list[UnknownLabel]:
+        """根据实际参与的卡片汇总标签，防止跳过的论文改动字段。"""
+        unknown: dict[str, UnknownLabel] = {}
+        for item in items:
+            if item.parsed:
+                for e in item.parsed.unknown_labels():
                     k = normalize_label(e.label)
                     u = unknown.setdefault(k, UnknownLabel(k, e.label, e.numbered, e.guess))
                     u.numbered = u.numbered or e.numbered
@@ -169,7 +186,7 @@ class ImportService:
                     u.count += 1
                     if len(u.samples) < 2:
                         u.samples.append(e.content[:80])
-        return ImportPlan(items, sorted(unknown.values(), key=lambda u: -u.count))
+        return sorted(unknown.values(), key=lambda u: -u.count)
 
     def _existing_index(self, title_f, title_en_f, arxiv_f) -> dict[tuple[str, str], int]:
         """已有论文的 arXiv 号/标题索引，用于重复检测。"""
@@ -185,10 +202,12 @@ class ImportService:
     # ---------- 第二步：执行导入 ----------
     def execute(self, plan: ImportPlan, decisions: dict[str, LabelDecision] | None = None,
                 collection_id: int | None = None,
-                progress: Callable[[int, int, str], None] | None = None) -> ImportResult:
-        """执行导入。progress(已处理篇数, 总篇数, 当前标题) 用于界面显示进度（可不传）。"""
+                progress: Callable[[int, int, str], None] | None = None, *,
+                verify_created: Callable[[int], None] | None = None) -> ImportResult:
+        """执行导入并按篇报告进度。可选的单篇校验在提交前运行，失败时一并撤回记录和文件。"""
         decisions = decisions or {}
         result = ImportResult()
+        plan = ImportPlan(plan.items, self.selected_unknown(plan.items))
         resolved = self._resolve_decisions(plan, decisions)
 
         title_f = self.fields.by_role(ROLE_TITLE)
@@ -200,18 +219,16 @@ class ImportService:
             if item.action != "import":
                 result.skipped += 1
                 continue
-            created: list[int] = []   # 记下已创建的论文 id，失败时据此清理已复制的文件
             try:
                 # 每篇论文一个事务：中途任何一步出错，数据库里不会留下这篇的半成品
                 with self.papers.transaction():
-                    pid = self._import_one(item, plan, decisions, resolved, title_f, arxiv_f,
-                                           created)
+                    pid = self._import_one(item, plan, decisions, resolved, title_f, arxiv_f)
                     if collection_id:
                         self.organize.add_to_collection([pid], collection_id, publish=False)
+                    if verify_created is not None:
+                        verify_created(pid)
                 result.created.append(pid)
             except Exception as e:  # noqa: BLE001 - 单篇失败不能拖垮整批
-                for pid in created:
-                    self.files.discard_dir(pid)
                 result.errors.append(f"{item.title or item.group.title_hint}：{e}")
         if progress:
             progress(total, total, "")
@@ -239,7 +256,7 @@ class ImportService:
 
     def _import_one(self, item: ImportItem, plan: ImportPlan,
                     decisions: dict[str, LabelDecision], resolved: dict[str, int],
-                    title_f, arxiv_f, created: list[int]) -> int:
+                    title_f, arxiv_f) -> int:
         values: dict[int, str] = {}
         pending: list[tuple[str, str]] = []
         last: tuple[str, int] | None = None   # ("field", fid) 或 ("pending", 下标)
@@ -282,7 +299,6 @@ class ImportService:
             values[arxiv_f.id] = g.arxiv_hint
 
         pid = self.papers.create({k: v for k, v in values.items() if v}, publish=False)
-        created.append(pid)
         for label, content in pending:
             if content.strip():
                 self.pending.add(pid, label, content)

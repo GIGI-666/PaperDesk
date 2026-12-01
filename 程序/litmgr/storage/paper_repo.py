@@ -60,12 +60,6 @@ class PaperRepo:
         self.db.execute("UPDATE paper SET archived=?, updated_at=? WHERE id=?",
                         (int(archived), now_str(), paper_id))
 
-    def all_ids(self, include_archived: bool = False) -> list[int]:
-        sql = "SELECT id FROM paper"
-        if not include_archived:
-            sql += " WHERE archived = 0"
-        return [r["id"] for r in self.db.query(sql + " ORDER BY id")]
-
     # ---------- 字段值 ----------
     def set_value(self, paper_id: int, field_id: int, value: FieldValue) -> None:
         self.db.execute(

@@ -107,8 +107,14 @@ class OrganizeRepo:
 
     # ---------- 保存的检索 ----------
     def list_views(self) -> list[SavedView]:
-        return [SavedView(r["id"], r["name"], json.loads(r["query_json"]))
-                for r in self.db.query("SELECT * FROM saved_view ORDER BY name")]
+        views = []
+        for row in self.db.query("SELECT * FROM saved_view ORDER BY name"):
+            try:
+                query = json.loads(row["query_json"])
+            except (ValueError, TypeError):
+                query = {}
+            views.append(SavedView(row["id"], row["name"], query if isinstance(query, dict) else {}))
+        return views
 
     def save_view(self, name: str, query: dict) -> int:
         q = json.dumps(query, ensure_ascii=False)

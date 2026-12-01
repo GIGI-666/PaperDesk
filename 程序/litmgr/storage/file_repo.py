@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from ..core.models import PaperFile
 from .database import Database, now_str
 
@@ -41,18 +43,17 @@ class FileRepo:
             params.append(kind)
         return [_row(r) for r in self.db.query(sql + " ORDER BY id", params)]
 
-    def find_by_hash(self, sha256: str, kind: str | None = None) -> list[PaperFile]:
-        sql, params = "SELECT * FROM paper_file WHERE sha256=? AND sha256<>''", [sha256]
-        if kind:
-            sql += " AND kind=?"
-            params.append(kind)
-        return [_row(r) for r in self.db.query(sql, params)]
-
     def update_subtype(self, file_id: int, subtype: str) -> None:
         self.db.execute("UPDATE paper_file SET subtype=? WHERE id=?", (subtype, file_id))
 
     def delete(self, file_id: int) -> None:
         self.db.execute("DELETE FROM paper_file WHERE id=?", (file_id,))
+
+    def uses_path(self, rel_path: str) -> bool:
+        """是否仍有文件记录使用这个库内路径（包括早期没有哈希的记录）。"""
+        target = Path(rel_path)
+        return any(Path(row["rel_path"]) == target for row in
+                   self.db.query("SELECT DISTINCT rel_path FROM paper_file"))
 
     def all_rel_paths(self) -> set[str]:
         """数据库里登记过的所有库内相对路径（用来找出多余文件）。"""

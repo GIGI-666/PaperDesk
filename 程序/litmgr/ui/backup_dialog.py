@@ -31,7 +31,7 @@ class BackupDialog(QDialog):
         lay.addWidget(self.list, 1)
         add_buttons(lay, [("立即备份", self.backup), ("从选中的备份恢复", self.restore),
                           ("检查多余文件", self.clean_orphans),
-                          ("打开备份文件夹", lambda: open_path(ctx.fs.backups_dir))], stretch=False)
+                          ("打开备份文件夹", lambda: open_path(ctx.backup.directory))], stretch=False)
         self.refresh()
 
     def refresh(self) -> None:

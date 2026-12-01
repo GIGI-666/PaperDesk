@@ -76,6 +76,7 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
         lay.addWidget(self.split, 1)
 
         self.subscribe(ctx.events, Events.FILES_CHANGED, self._on_files_changed)
+        self.subscribe(ctx.events, Events.LIBRARY_CHANGED, self._on_library_changed)
         self.subscribe(ctx.events, Events.PAPER_DELETED, self._on_deleted)
         self.subscribe(ctx.events, Events.PAPER_CHANGED, self._on_paper_changed)
         self._reload_lists(load=False)   # 初次只填充下拉框；真正的加载在下面统一做一次，避免重复加载
@@ -115,19 +116,22 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
     def apply_state(self, st: dict) -> None:
         """还原窗口与两个查看器的状态（文件选择已在加载前完成）。"""
         geo = st.get("geometry")
-        if geo:
+        if isinstance(geo, str) and geo.isascii():
             self.restoreGeometry(QByteArray.fromBase64(geo.encode("ascii")))
         for cb, key in ((self.show_pdf, "show_pdf"), (self.show_md, "show_md")):
             if cb.isEnabled() and key in st:
                 cb.setChecked(bool(st[key]))
         sizes = st.get("sizes")
-        if isinstance(sizes, list) and len(sizes) == 2 and sum(sizes) > 0:
+        if (isinstance(sizes, list) and len(sizes) == 2
+                and all(isinstance(s, int) and 0 <= s < 2**31 for s in sizes) and any(sizes)):
             # 窗口显示出来、宽度确定之后，按保存时的比例分配两栏宽度
             total = float(sum(sizes))
             ratio = [s / total for s in sizes]
             QTimer.singleShot(0, self, lambda: self._apply_split_ratio(ratio))
-        self.pdf.apply_state(st.get("pdf") or {})
-        self.md.apply_state(st.get("md") or {})
+        if self.pdf_box.currentData() == st.get("pdf_file"):
+            self.pdf.apply_state(st.get("pdf") or {})
+        if self.md_box.currentData() == st.get("md_file"):
+            self.md.apply_state(st.get("md") or {})
 
     def _apply_split_ratio(self, ratio: list[float]) -> None:
         total = max(self.split.width(), 2)
@@ -166,10 +170,12 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
                                 (self.md_box, self._load_md, self.show_md)):
             i = box.findData(file_id)
             if i >= 0:
+                changed = box.currentIndex() != i
                 box.setCurrentIndex(i)
                 cb.setChecked(True)
-                if load:
+                if load and changed:
                     loader()
+                return
 
     # ---------- 加载 ----------
     @guarded
@@ -202,6 +208,13 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
         self.setWindowTitle(f"阅读 - {self.ctx.papers.get(self.paper_id).title}")
 
     # ---------- 事件 ----------
+    def _on_library_changed(self, **_kw) -> None:
+        if self.ctx.papers.exists(self.paper_id):
+            self._update_title()
+            self._reload_lists()
+        else:
+            self.close()
+
     def _on_files_changed(self, paper_id=None, **_kw) -> None:
         if paper_id in (None, self.paper_id):
             self._reload_lists()

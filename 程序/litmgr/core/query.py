@@ -41,10 +41,31 @@ class SearchQuery:
 
     @classmethod
     def from_dict(cls, d: dict) -> "SearchQuery":
-        d = dict(d)
-        d["conditions"] = [Condition(**c) for c in d.get("conditions", [])]
-        known = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
-        return cls(**known)
+        """载入已保存的检索，忽略未知键和无效的单项条件。"""
+        query = cls()
+        if not isinstance(d, dict):
+            return query
+        for key in ("text", "sort_key", "read_status"):
+            if isinstance(d.get(key), str):
+                setattr(query, key, d[key])
+        if query.sort_key.startswith("f:") and not query.sort_key[2:].isdecimal():
+            query.sort_key = "id"
+        for key in ("include_fulltext", "include_archived", "sort_desc"):
+            if isinstance(d.get(key), bool):
+                setattr(query, key, d[key])
+        for key in ("min_rating", "collection_id"):
+            if type(d.get(key)) is int:
+                setattr(query, key, d[key])
+        for key in ("scope_field_ids", "tag_ids"):
+            if isinstance(d.get(key), list):
+                setattr(query, key, [v for v in d[key] if type(v) is int])
+        if isinstance(d.get("conditions"), list):
+            for c in d["conditions"]:
+                if isinstance(c, dict) and type(c.get("field_id")) is int and isinstance(c.get("op"), str):
+                    value = c.get("value", "")
+                    if isinstance(value, str):
+                        query.conditions.append(Condition(c["field_id"], c["op"], value))
+        return query
 
     def copy(self) -> "SearchQuery":
         """深拷贝（条件列表等不与原对象共享）。"""

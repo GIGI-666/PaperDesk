@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 
 _WS = re.compile(r"\s+")
-_BAD_FILENAME_CHARS = re.compile(r'[\\/:*?"<>|\r\n\t]+')
+_BAD_FILENAME_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                    *(f"LPT{i}" for i in range(1, 10))}

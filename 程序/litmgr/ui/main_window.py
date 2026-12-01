@@ -69,10 +69,10 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
         self._search_timer.timeout.connect(self._apply_search_inputs)
 
         bus = ctx.events
-        for ev in (Events.PAPER_ADDED, Events.PAPER_CHANGED, Events.PAPER_DELETED,
-                   Events.FILES_CHANGED, Events.LIBRARY_CHANGED, Events.NOTES_CHANGED):
+        for ev in (Events.PAPER_ADDED, Events.PAPER_CHANGED, Events.FILES_CHANGED, Events.NOTES_CHANGED):
             self.subscribe(bus, ev, self._schedule_refresh)
-        self.subscribe(bus, Events.ORGANIZE_CHANGED, self._on_organize_changed)
+        for ev in (Events.ORGANIZE_CHANGED, Events.LIBRARY_CHANGED, Events.PAPER_DELETED):
+            self.subscribe(bus, ev, self._on_organize_changed)
         self.subscribe(bus, Events.FIELDS_CHANGED, self._on_fields_changed)
         self.subscribe(bus, Events.LIST_COLUMNS_CHANGED, self._on_list_columns_changed)
 
@@ -96,7 +96,7 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
             return a
 
         pa = self.actions_
-        self.a_import = act("导入论文…", self.windows.open_import_wizard, "Ctrl+I",
+        self.a_import = act("导入论文…", lambda: self.windows.open_import_wizard(self), "Ctrl+I",
                             "导入论文卡片 / PDF / 翻译")
         self.a_new = act("新建空白论文", pa.new_blank, "Ctrl+N")
         self.a_fields = act("字段管理…", self.open_field_manager, "Ctrl+Shift+F")
@@ -198,7 +198,7 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
         if data[0] == "view":    # 选中“保存的检索”：载入它的搜索条件
             view = next((v for v in self.ctx.organize.views() if v.id == data[1]), None)
             if view:
-                self.query = SearchQuery.from_dict(view.query)
+                self.query = self.ctx.organize.query_of(view)
                 self._sync_inputs_from_query()
         self.refresh()
 
@@ -215,8 +215,14 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
         self.scope_box.addItem("仅卡片字段", ("all", False))
         for f in self.ctx.fields.list():
             self.scope_box.addItem(f"仅「{f.name}」", ("field", f.id))
-        self.scope_box.setCurrentIndex(max(self.scope_box.findData(cur), 0))
+        self._select_scope(cur)
         self.scope_box.blockSignals(False)
+
+    def _select_scope(self, scope: tuple) -> None:
+        # PySide 对存为 UserRole 的 Python 元组按对象身份匹配，需比较实际内容。
+        index = next((i for i in range(self.scope_box.count())
+                      if self.scope_box.itemData(i) == scope), 0)
+        self.scope_box.setCurrentIndex(index)
 
     def _apply_search_inputs(self) -> None:
         """把搜索框与范围写入当前查询并刷新。"""
@@ -240,7 +246,7 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
             data = ("field", q.scope_field_ids[0])
         else:
             data = ("all", q.include_fulltext)
-        self.scope_box.setCurrentIndex(max(self.scope_box.findData(data), 0))
+        self._select_scope(data)
         self.search_edit.blockSignals(False)
         self.scope_box.blockSignals(False)
 
@@ -347,10 +353,15 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
         if self.config is None:
             return
         st = self.config.ui_state.get(STATE_KEY, {})
-        if geo := st.get("geometry"):
+        if not isinstance(st, dict):
+            return
+        geo = st.get("geometry")
+        if isinstance(geo, str) and geo.isascii():
             self.restoreGeometry(QByteArray.fromBase64(geo.encode("ascii")))
-        if sizes := st.get("split"):
-            self.split.setSizes([int(x) for x in sizes])
+        sizes = st.get("split")
+        if (isinstance(sizes, list) and len(sizes) == self.split.count()
+                and all(isinstance(x, int) and 0 <= x < 2**31 for x in sizes) and any(sizes)):
+            self.split.setSizes(sizes)
 
     def _save_state(self) -> None:
         if self.config is None:

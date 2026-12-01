@@ -73,6 +73,7 @@ class PaperFieldForm(QScrollArea):
             ed = create_editor(f)
             ed.committed.connect(lambda text, fid=f.id: self._on_commit(fid, text))
             label = QLabel(f.name + "：")
+            label.setTextFormat(Qt.PlainText)
             label.setWordWrap(True)
             label.setFixedWidth(150)
             label.setToolTip(f"字段类型：{f.type}")

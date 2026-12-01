@@ -121,6 +121,7 @@ class OrganizePanel(QWidget):
         self.tag_label = QLabel()
         self.col_label = QLabel()
         for lbl in (self.tag_label, self.col_label):
+            lbl.setTextFormat(Qt.PlainText)
             lbl.setWordWrap(True)
         b1, b2 = QPushButton("标签…"), QPushButton("分组…")
         b1.clicked.connect(lambda: edit_tags_for(self, ctx, [paper_id]))

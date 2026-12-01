@@ -42,10 +42,14 @@ class FileService:
             display_name: str | None = None, publish: bool = True) -> PaperFile:
         """把外部文件复制进文献库并登记。翻译文件会同时建立正文索引。"""
         src = Path(src)
-        rel, digest = self.fs.add_file(paper_id, kind, src)
-        fid = self.files.add(paper_id, kind, rel, display_name or src.name, subtype, digest)
-        if kind == KIND_TRANSLATION:
-            self.index_translation(paper_id, fid, rel)
+        db = self.files.db
+        with db.transaction():
+            rel, digest = self.fs.add_file(
+                paper_id, kind, src,
+                on_created=lambda path: db.on_rollback(lambda: self._remove_unreferenced(path)))
+            fid = self.files.add(paper_id, kind, rel, display_name or src.name, subtype, digest)
+            if kind == KIND_TRANSLATION:
+                self.index_translation(paper_id, fid, rel)
         if publish:
             self.events.publish(Events.FILES_CHANGED, paper_id=paper_id)
         return self.files.get(fid)
@@ -54,12 +58,16 @@ class FileService:
         f = self.files.get(file_id)
         if not f:
             return
-        self.search.remove_file(file_id)
-        self.files.delete(file_id)
-        # 同一物理文件可能被别的记录复用（理论上不会，但保险起见）
-        if not any(x.rel_path == f.rel_path for x in self.files.find_by_hash(f.sha256)):
-            self.fs.remove_file(f.rel_path)
+        self.fs.abs_path(f.rel_path)
+        with self.files.db.transaction():
+            self.search.remove_file(file_id)
+            self.files.delete(file_id)
+            self.files.db.on_commit(lambda: self._remove_unreferenced(f.rel_path))
         self.events.publish(Events.FILES_CHANGED, paper_id=f.paper_id)
+
+    def _remove_unreferenced(self, rel_path: str) -> None:
+        if not self.files.uses_path(rel_path):
+            self.fs.remove_file(rel_path)
 
     def set_subtype(self, file_id: int, subtype: str) -> None:
         f = self.files.get(file_id)
@@ -74,10 +82,11 @@ class FileService:
         except OSError:
             pass  # 文件读不到时不影响其他功能
 
-    def drop_index_of_paper(self, paper_id: int) -> None:
-        """删除论文前，清掉它所有文件的索引。"""
+    def remove_for_paper(self, paper_id: int) -> None:
+        """清除文件索引，待论文删除提交后移除其已登记、且不再共享的文件。"""
         for f in self.files.list_for_paper(paper_id):
             self.search.remove_file(f.id)
+            self.files.db.on_commit(lambda path=f.rel_path: self._remove_unreferenced(path))
 
     def reindex_translations(self, paper_id: int) -> None:
         for f in self.files.list_for_paper(paper_id, KIND_TRANSLATION):
@@ -86,21 +95,17 @@ class FileService:
     # ---------- 多余文件 ----------
     def find_orphans(self) -> list[Path]:
         """找出文献库 papers/ 下“数据库里没有登记”的文件（例如恢复旧备份后遗留的文件）。"""
-        known = self.files.all_rel_paths()
-        return [p for p, rel in self.fs.iter_library_files() if rel not in known]
+        known = {self.fs.abs_path(rel) for rel in self.files.all_rel_paths()}
+        return [p for p, _ in self.fs.iter_library_files()
+                if p not in known and p.resolve() == p]
 
     def delete_orphans(self, paths: list[Path]) -> int:
         """删除 find_orphans 找到的文件，并清理空目录。返回实际删除的个数。"""
         n = 0
-        for p in paths:
+        for p in set(paths).intersection(self.find_orphans()):
             try:
-                p.unlink()
+                self.fs.remove_file(p.relative_to(self.fs.root).as_posix())
                 n += 1
             except OSError:
                 pass
-        self.fs.prune_empty_dirs()
         return n
-
-    def discard_dir(self, paper_id: int) -> None:
-        """删除某论文在文献库里的文件夹（删除论文、导入失败回滚后清理已复制文件用）。"""
-        self.fs.remove_paper_dir(paper_id)

@@ -8,7 +8,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QModelIndex, QPointF, Qt, QTimer
+from math import isfinite
+
+from PySide6.QtCore import QModelIndex, QPointF, QTimer
 from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
@@ -29,6 +31,11 @@ class PdfViewer(QWidget):
         self.search_model.setDocument(self.doc)
         self.view.setSearchModel(self.search_model)
         self._hit = -1
+        self._restore_timer = QTimer(self)
+        self._restore_timer.setSingleShot(True)
+        self._restore_timer.timeout.connect(self._restore_position)
+        self._position = (0, QPointF())
+        self.search_model.rowsInserted.connect(self._first_hit)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -63,7 +70,10 @@ class PdfViewer(QWidget):
     # ---------- 加载 ----------
     def load(self, path: str) -> bool:
         """加载 PDF，成功返回 True。"""
+        self._restore_timer.stop()
         self.search_model.setSearchString("")
+        self.search_edit.clear()
+        self._hit = -1
         err = self.doc.load(path)
         ok = err == QPdfDocument.Error.None_
         n = self.doc.pageCount() if ok else 0
@@ -108,37 +118,47 @@ class PdfViewer(QWidget):
 
     def apply_state(self, state: dict) -> None:
         """还原阅读位置。需在 load() 之后调用；窗口布局完成后才能准确跳转，所以稍作延迟。"""
-        if not state or self.doc.pageCount() == 0:
+        if not isinstance(state, dict) or not state or self.doc.pageCount() == 0:
             return
-        mode = getattr(QPdfView.ZoomMode, str(state.get("zoom_mode", "")), None)
+        try:
+            page = max(0, min(int(state.get("page", 0)), self.doc.pageCount() - 1))
+            x, y = float(state.get("x", 0)), float(state.get("y", 0))
+            zoom = float(state.get("zoom", 1.0))
+        except (ValueError, TypeError, OverflowError):
+            return
+        if not all(map(isfinite, (x, y, zoom))):
+            return
+        mode = QPdfView.ZoomMode.__members__.get(str(state.get("zoom_mode", "")))
         if mode is not None:
             self.view.setZoomMode(mode)
-            if mode == QPdfView.ZoomMode.Custom:
-                self.view.setZoomFactor(float(state.get("zoom", 1.0)))
-        page = max(0, min(int(state.get("page", 0)), self.doc.pageCount() - 1))
-        pos = QPointF(float(state.get("x", 0)), float(state.get("y", 0)))
-        # 以 self 作为上下文：窗口若在延迟期间被销毁，回调会自动取消
-        QTimer.singleShot(250, self, lambda: self._restore_position(page, pos))
+            if mode == QPdfView.ZoomMode.Custom and zoom > 0:
+                self.view.setZoomFactor(zoom)
+        pos = QPointF(x, y)
+        self._position = (page, pos)
+        self._restore_timer.start(250)
 
-    def _restore_position(self, page: int, pos: QPointF) -> None:
-        # 窗口可能在延迟期间被关闭/换了文档
+    def _restore_position(self) -> None:
+        page, pos = self._position
         if self.doc.pageCount() > page:
             self.view.pageNavigator().jump(page, pos, 0)
 
     # ---------- 搜索 ----------
     def _search(self) -> None:
-        self.search_model.setSearchString(self.search_edit.text().strip())
         self._hit = -1
-        # 搜索是异步的，稍后结果数才会更新
-        self.search_model.rowsInserted.connect(self._first_hit, Qt.UniqueConnection)
+        self.search_info.clear()
+        self.search_model.setSearchString(self.search_edit.text().strip())
+        self._first_hit()
 
     def _hit_count(self) -> int:
         # PySide6 里 QAbstractItemModel.rowCount 必须显式传入父索引，不能无参调用
         return self.search_model.rowCount(QModelIndex())
 
     def _first_hit(self, *_a) -> None:
-        if self._hit == -1 and self._hit_count() > 0:
+        count = self._hit_count()
+        if count and self._hit == -1:
             self._goto_hit(+1)
+        elif count:
+            self.search_info.setText(f"{self._hit + 1}/{count}")
 
     def _goto_hit(self, step: int) -> None:
         n = self._hit_count()

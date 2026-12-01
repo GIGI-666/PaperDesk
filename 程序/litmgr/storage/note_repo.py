@@ -28,12 +28,12 @@ class NoteRepo:
             (paper_id, content, t, t))
         return cur.lastrowid
 
-    def update(self, note_id: int, content: str) -> None:
-        self.db.execute("UPDATE note SET content=?, updated_at=? WHERE id=?",
-                        (content, now_str(), note_id))
+    def update(self, note_id: int, content: str, paper_id: int) -> None:
+        self.db.execute("UPDATE note SET content=?, updated_at=? WHERE id=? AND paper_id=?",
+                        (content, now_str(), note_id, paper_id))
 
-    def delete(self, note_id: int) -> None:
-        self.db.execute("DELETE FROM note WHERE id=?", (note_id,))
+    def delete(self, note_id: int, paper_id: int) -> None:
+        self.db.execute("DELETE FROM note WHERE id=? AND paper_id=?", (note_id, paper_id))
 
     def all_text(self, paper_id: int) -> str:
         """某论文全部笔记拼接（用于建全文索引）。"""

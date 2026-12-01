@@ -77,12 +77,13 @@ class PaperService:
         return {p.id: p.title for p in papers}
 
     def list_all(self, include_archived: bool = False,
-                 field_ids: Iterable[int] | None = None) -> list[Paper]:
+                 field_ids: Iterable[int] | None = None, *,
+                 paper_ids: Iterable[int] | None = None) -> list[Paper]:
         """列出论文。field_ids 为 None 时读取全部字段值；否则只读取这些字段
-        （加上用于生成标题的字段）——论文很多时，只读列表真正用到的列要快得多。"""
+        （加上用于生成标题的字段）。paper_ids 可限制为检索候选论文。"""
         tf = self._title_fields()
         load_ids = None if field_ids is None else set(field_ids) | {f.id for f in tf}
-        papers = self._fill_titles(self.papers.load_papers(field_ids=load_ids), tf)
+        papers = self._fill_titles(self.papers.load_papers(paper_ids, field_ids=load_ids), tf)
         return papers if include_archived else [p for p in papers if not p.archived]
 
     def list_titles(self, include_archived: bool = False) -> list[Paper]:
@@ -100,8 +101,8 @@ class PaperService:
         """事务上下文：with 块内的多步修改要么全部成功，要么全部撤销（可嵌套）。"""
         return self.papers.db.transaction()
 
-    def count(self) -> int:
-        return self.papers.count()
+    def count(self, include_archived: bool = False) -> int:
+        return self.papers.count(include_archived)
 
     # ---------- 创建 / 删除 ----------
     def create(self, raw_values: dict[int, str] | None = None, *, publish: bool = True) -> int:
@@ -117,13 +118,12 @@ class PaperService:
     def delete(self, paper_id: int) -> None:
         """永久删除论文及其库内文件、索引。"""
         with self.papers.db.transaction():     # 数据库部分要么全删，要么全不删
-            self.files.drop_index_of_paper(paper_id)
+            self.files.remove_for_paper(paper_id)
             for v in self.papers.load_papers([paper_id]):
                 for fid in v.values:
                     self.search.remove_field(paper_id, fid)
             self.search.index_notes(paper_id, "")
             self.papers.delete(paper_id)
-        self.files.discard_dir(paper_id)       # 数据库提交成功后再删文件
         self.events.publish(Events.PAPER_DELETED, paper_id=paper_id)
 
     def set_archived(self, paper_id: int, archived: bool) -> None:

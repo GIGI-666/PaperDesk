@@ -271,7 +271,7 @@ class CompareWindow(EventSubscriberMixin, QMainWindow):
 
     # ---------- 事件 ----------
     def _defer_rebuild(self) -> None:
-        QTimer.singleShot(0, self.rebuild)   # 编辑单元格时触发的事件，等编辑流程结束后再刷新
+        QTimer.singleShot(0, self, self.rebuild)   # 编辑单元格时触发的事件，等编辑流程结束后再刷新
 
     def _on_data_changed(self, **_kw) -> None:
         self._defer_rebuild()

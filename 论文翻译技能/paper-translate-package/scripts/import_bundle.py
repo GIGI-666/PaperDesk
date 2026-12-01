@@ -39,12 +39,15 @@ def import_bundle(project: Path, folder: Path) -> dict:
         raise ValueError(f"请先启动 PaperDesk 初始化项目文献库：{library}")
 
     from PySide6.QtCore import QLockFile
+    from litmgr.core.models import SUBTYPE_MAIN, SUBTYPE_SUPPLEMENT
     from litmgr.services.app_context import AppContext
     from litmgr.services.import_service import LabelDecision
     from litmgr.storage.library_fs import sha256_of
 
     lock = QLockFile(str(library / ".litmgr.lock"))
     if not lock.tryLock(200):
+        if lock.error() != QLockFile.LockFailedError:
+            raise RuntimeError(f"无法创建文献库写入锁，请检查目录权限：{library}")
         raise RuntimeError(f"无法取得文献库锁，请使用该库已打开的导入向导：{library}")
     try:
         ctx = AppContext(library)
@@ -55,19 +58,36 @@ def import_bundle(project: Path, folder: Path) -> dict:
             item = plan.items[0]
             if not item.parsed or not item.parsed.entries or item.group.fuzzy:
                 raise ValueError("无法准确配对或解析卡片")
+            group = item.group
+            # 成品目录的名称已核对，即使论文标题本身以“附录”结尾也能识别正文。
+            for pdf in group.pdfs:
+                pdf.subtype = SUBTYPE_MAIN if pdf.path.name == folder.name + ".pdf" else SUBTYPE_SUPPLEMENT
+            members = [*group.cards, *group.translations, *group.pdfs]
+            if {entry.path for entry in members} != set(files):
+                raise ValueError("导入预览没有包含成品目录中的全部文件")
+            expected = Counter((entry.kind, entry.subtype, sha256_of(entry.path))
+                               for entry in members)
+            roles = {(kind, subtype) for kind, subtype, _ in expected}
+
+            def verify_files(paper_id: int) -> None:
+                """按文件种类和 PDF 角色核对内容，允许已有记录附带额外的个人文件。"""
+                stored = Counter((entry.kind, entry.subtype, sha256_of(ctx.files.abs_path(entry)))
+                                 for entry in ctx.files.list(paper_id)
+                                 if (entry.kind, entry.subtype) in roles)
+                if expected - stored:
+                    raise ValueError(f"论文 #{paper_id} 的文件种类或内容与成品不一致")
+
             paper_id = item.duplicate_of
             if paper_id is None:
                 if item.warnings or item.action != "import":
                     raise ValueError(f"导入预览异常：{item.warnings}")
                 decisions = {label.key: LabelDecision() for label in plan.unknown}
-                result = ctx.imports.execute(plan, decisions)
+                result = ctx.imports.execute(plan, decisions, verify_created=verify_files)
                 if result.errors or len(result.created) != 1:
                     raise RuntimeError(f"导入失败：{result.errors}")
                 paper_id = result.created[0]
-            expected = Counter(sha256_of(path) for path in files)
-            stored = Counter(sha256_of(ctx.files.abs_path(file)) for file in ctx.files.list(paper_id))
-            if expected - stored:
-                raise ValueError(f"库内已有记录 #{paper_id}，但附件与成品不完全匹配，请核对该记录")
+            else:
+                verify_files(paper_id)
             return {"status": "duplicate" if item.duplicate_of else "imported",
                     "library": str(library), "paper_id": paper_id, "title": item.title,
                     "verified_files": len(files),
@@ -79,6 +99,8 @@ def import_bundle(project: Path, folder: Path) -> dict:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path,
                         help="PaperDesk 项目根目录（随项目使用时自动定位，单独解压后请指定）")

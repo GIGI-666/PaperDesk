@@ -148,17 +148,17 @@ class ImportWizard(QDialog):
                 cell.setToolTip(text)
                 self.preview.setItem(r, c, cell)
         self.preview.blockSignals(False)
-        n_imp = sum(1 for i in self.plan.items if i.action == "import")
-        self.preview_hint.setText(
-            f"共识别 <b>{len(self.plan.items)}</b> 篇论文，将导入 <b>{n_imp}</b> 篇。"
-            "取消勾选即跳过该篇。")
+        self._update_preview_count()
+
+    def _update_preview_count(self) -> None:
+        count = sum(it.action == "import" for it in self.plan.items)
+        self.preview_hint.setText(f"共识别 <b>{len(self.plan.items)}</b> 篇论文，将导入 <b>{count}</b> 篇。"
+                                  "取消勾选即跳过该篇。")
 
     def _on_preview_check(self, item: QTableWidgetItem) -> None:
         if item.column() == 0 and self.plan:
             self.plan.items[item.row()].action = "import" if item.checkState() == Qt.Checked else "skip"
-            n = sum(1 for i in self.plan.items if i.action == "import")
-            self.preview_hint.setText(f"共识别 <b>{len(self.plan.items)}</b> 篇论文，将导入 <b>{n}</b> 篇。"
-                                      "取消勾选即跳过该篇。")
+            self._update_preview_count()
 
     # ---------- 第 3 页：未知标签 ----------
     def _build_labels_page(self) -> None:
@@ -180,8 +180,9 @@ class ImportWizard(QDialog):
 
     def _fill_labels(self) -> None:
         fields = self.ctx.fields.list()
-        self.labels.setRowCount(len(self.plan.unknown))
-        for r, u in enumerate(self.plan.unknown):
+        self.selected_labels = self.ctx.imports.selected_unknown(self.plan.items)
+        self.labels.setRowCount(len(self.selected_labels))
+        for r, u in enumerate(self.selected_labels):
             for c, text in enumerate([u.label + ("  (编号)" if u.numbered else ""), str(u.count),
                                       " | ".join(u.samples)]):
                 cell = QTableWidgetItem(text)
@@ -198,8 +199,8 @@ class ImportWizard(QDialog):
             self.labels.setCellWidget(r, 3, act)
             self.labels.setCellWidget(r, 4, target)
         self.labels_hint.setText(
-            f"有 <b>{len(self.plan.unknown)}</b> 个标签不在现有字段里。请决定怎么处理——"
-            "选“映射/新建”后，下次导入同样写法会自动识别。" if self.plan.unknown
+            f"选中的论文有 <b>{len(self.selected_labels)}</b> 个标签不在现有字段里。请决定怎么处理——"
+            "选“映射/新建”后，下次导入同样写法会自动识别。" if self.selected_labels
             else "所有标签都已识别，无需处理。")
 
     @staticmethod
@@ -220,7 +221,7 @@ class ImportWizard(QDialog):
 
     def _collect_decisions(self) -> dict[str, LabelDecision]:
         out: dict[str, LabelDecision] = {}
-        for r, u in enumerate(self.plan.unknown):
+        for r, u in enumerate(self.selected_labels):
             act = self.labels.cellWidget(r, 3).currentData()
             tgt = self.labels.cellWidget(r, 4).currentData()
             d = LabelDecision(act)

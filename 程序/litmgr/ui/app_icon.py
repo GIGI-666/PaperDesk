@@ -1,6 +1,6 @@
 """应用图标及 Windows 任务栏身份配置。
 
-【作用】让主窗口、详情、阅读器和任务栏共用 litmgr 自己的图标。
+【作用】让主窗口、详情、阅读器和任务栏共用 PaperDesk 的折纸 pd 图标。
 【职责】读取仓库内多尺寸 ICO，缺失时回退 SVG；Windows 显式区分 Python 宿主与本应用。
 【依赖】PySide6.QtGui/QtWidgets、标准库 ctypes/pathlib/sys，不读写用户文献数据。
 【被谁调用】litmgr.__main__ 创建 QApplication 后、创建任何业务窗口前调用。

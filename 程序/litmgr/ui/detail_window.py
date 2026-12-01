@@ -43,6 +43,7 @@ class DetailWindow(EventSubscriberMixin, QMainWindow):
 
         # 顶部：标题与操作
         self.title_label = QLabel()
+        self.title_label.setTextFormat(Qt.PlainText)
         self.title_label.setWordWrap(True)
         self.title_label.setStyleSheet("font-size: 16px; font-weight: bold;")
         self.title_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -141,6 +142,9 @@ class DetailWindow(EventSubscriberMixin, QMainWindow):
             self.close()
 
     def _on_fields_changed(self, **_kw) -> None:
+        if not self.ctx.papers.exists(self.paper_id):
+            self.close()
+            return
         self.form.rebuild()
         self._refresh_header()
 
