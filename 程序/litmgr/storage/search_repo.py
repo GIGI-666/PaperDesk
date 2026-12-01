@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from .database import Database
+from .database import ID_BATCH_SIZE, Database, id_batches
 
 _FIELD_ID_LIMIT = 1_000_000
 _NOTE_BASE = 10**12
@@ -30,15 +30,20 @@ def _field_rowid(paper_id: int, field_id: int) -> int:
 class SearchRepo:
     def __init__(self, db: Database) -> None:
         self.db = db
+        self.db.conn.create_function("paperdesk_has_text", 1, lambda text: bool(text and text.strip()),
+                                     deterministic=True)
 
     # ---------- 索引维护 ----------
     def index_field(self, paper_id: int, field_id: int, text: str) -> None:
-        rid = _field_rowid(paper_id, field_id)
-        self.db.execute("DELETE FROM search_index WHERE rowid=?", (rid,))
+        self._index_text(_field_rowid(paper_id, field_id), paper_id, field_id, "field", text)
+
+    def _index_text(self, rid: int, paper_id: int, field_id: int | None,
+                    source: str, text: str) -> None:
         if text.strip():
-            self.db.execute(
-                "INSERT INTO search_index(rowid,paper_id,field_id,source,content) "
-                "VALUES (?,?,?,?,?)", (rid, paper_id, field_id, "field", text))
+            self.db.execute("INSERT OR REPLACE INTO search_index(rowid,paper_id,field_id,source,content) "
+                            "VALUES (?,?,?,?,?)", (rid, paper_id, field_id, source, text))
+        else:
+            self.db.execute("DELETE FROM search_index WHERE rowid=?", (rid,))
 
     def remove_field(self, paper_id: int, field_id: int) -> None:
         self.db.execute("DELETE FROM search_index WHERE rowid=?",
@@ -49,25 +54,26 @@ class SearchRepo:
             self.remove_field(pid, field_id)
 
     def index_file(self, paper_id: int, file_id: int, text: str) -> None:
-        self.db.execute("DELETE FROM search_index WHERE rowid=?", (-file_id,))
-        if text.strip():
-            self.db.execute(
-                "INSERT INTO search_index(rowid,paper_id,field_id,source,content) "
-                "VALUES (?,?,NULL,'file',?)", (-file_id, paper_id, text))
+        self._index_text(-file_id, paper_id, None, "file", text)
 
     def remove_file(self, file_id: int) -> None:
         self.db.execute("DELETE FROM search_index WHERE rowid=?", (-file_id,))
 
     def index_notes(self, paper_id: int, text: str) -> None:
-        rid = -(_NOTE_BASE + paper_id)
-        self.db.execute("DELETE FROM search_index WHERE rowid=?", (rid,))
-        if text.strip():
-            self.db.execute(
-                "INSERT INTO search_index(rowid,paper_id,field_id,source,content) "
-                "VALUES (?,?,NULL,'note',?)", (rid, paper_id, text))
+        self._index_text(-(_NOTE_BASE + paper_id), paper_id, None, "note", text)
 
-    def clear(self) -> None:
+    def rebuild_database_text(self) -> None:
+        """清空旧索引，在数据库内一次重建字段和笔记；文件正文由文件服务补入。"""
         self.db.execute("DELETE FROM search_index")
+        self.db.execute(
+            "INSERT INTO search_index(rowid,paper_id,field_id,source,content) "
+            "SELECT paper_id * ? + field_id, paper_id, field_id, 'field', value_text "
+            "FROM field_value WHERE paperdesk_has_text(value_text)", (_FIELD_ID_LIMIT,))
+        self.db.execute(
+            "INSERT INTO search_index(rowid,paper_id,field_id,source,content) "
+            "SELECT -(? + paper_id), paper_id, NULL, 'note', group_concat(content, char(10)) "
+            "FROM (SELECT paper_id, content FROM note ORDER BY paper_id, created_at DESC, id DESC) "
+            "GROUP BY paper_id HAVING paperdesk_has_text(group_concat(content, char(10)))", (_NOTE_BASE,))
 
     # ---------- 查询 ----------
     def paper_ids_matching(self, token: str, field_ids: list[int] | None = None,
@@ -76,6 +82,12 @@ class SearchRepo:
 
         field_ids=None 表示所有字段；include_files / include_notes 控制是否搜翻译正文与笔记。
         """
+        if field_ids is not None and len(field_ids) > ID_BATCH_SIZE:
+            hits: set[int] = set()
+            for index, group in enumerate(id_batches(field_ids)):
+                hits.update(self.paper_ids_matching(token, group, include_files and index == 0,
+                                                    include_notes and index == 0))
+            return hits
         scopes: list[str] = []
         params: list = []
         if field_ids is None:
@@ -97,6 +109,11 @@ class SearchRepo:
             params = [phrase] + params
         else:
             like = "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            if not include_files and not include_notes:
+                sql = "SELECT DISTINCT paper_id FROM field_value WHERE value_text LIKE ? ESCAPE '\\'"
+                if field_ids is not None:
+                    sql += f" AND field_id IN ({','.join('?' * len(field_ids))})"
+                return {r["paper_id"] for r in self.db.query(sql, [like] + (field_ids or []))}
             sql = (f"SELECT DISTINCT paper_id FROM search_index "
                    f"WHERE content LIKE ? ESCAPE '\\' AND {scope_sql}")
             params = [like] + params

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Iterable
 
 from ..core.models import PaperFile
 from .database import Database, now_str
@@ -36,6 +37,11 @@ class FileRepo:
         r = self.db.query_one("SELECT * FROM paper_file WHERE id=?", (file_id,))
         return _row(r) if r else None
 
+    def list_kind(self, kind: str) -> list[PaperFile]:
+        """按类别一次读取全库登记文件，供重建翻译索引使用。"""
+        return [_row(row) for row in self.db.query(
+            "SELECT * FROM paper_file WHERE kind=? ORDER BY id", (kind,))]
+
     def list_for_paper(self, paper_id: int, kind: str | None = None) -> list[PaperFile]:
         sql, params = "SELECT * FROM paper_file WHERE paper_id=?", [paper_id]
         if kind:
@@ -49,11 +55,15 @@ class FileRepo:
     def delete(self, file_id: int) -> None:
         self.db.execute("DELETE FROM paper_file WHERE id=?", (file_id,))
 
-    def uses_path(self, rel_path: str) -> bool:
-        """是否仍有文件记录使用这个库内路径（包括早期没有哈希的记录）。"""
-        target = Path(rel_path)
-        return any(Path(row["rel_path"]) == target for row in
-                   self.db.query("SELECT DISTINCT rel_path FROM paper_file"))
+    def unreferenced(self, rel_paths: Iterable[str]) -> list[str]:
+        """一次核对所有候选路径，兼容 Windows 路径大小写及早期分隔符。"""
+        pending = {Path(rel): rel for rel in rel_paths}
+        if pending:
+            for row in self.db.conn.execute("SELECT rel_path FROM paper_file"):
+                pending.pop(Path(row[0]), None)
+                if not pending:
+                    break
+        return list(pending.values())
 
     def all_rel_paths(self) -> set[str]:
         """数据库里登记过的所有库内相对路径（用来找出多余文件）。"""

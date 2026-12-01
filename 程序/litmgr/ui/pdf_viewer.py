@@ -87,6 +87,7 @@ class PdfViewer(QWidget):
 
     # ---------- 翻页与缩放 ----------
     def _jump(self, page: int) -> None:
+        self._restore_timer.stop()
         self.view.pageNavigator().jump(page - 1, QPointF(0, 0), 0)
 
     def _on_page_changed(self, page: int) -> None:
@@ -112,8 +113,8 @@ class PdfViewer(QWidget):
     def get_state(self) -> dict:
         """当前阅读位置：页码、页内位置、缩放方式与倍数。"""
         nav = self.view.pageNavigator()
-        loc = nav.currentLocation()
-        return {"page": nav.currentPage(), "x": loc.x(), "y": loc.y(),
+        page, loc = self._position if self._restore_timer.isActive() else (nav.currentPage(), nav.currentLocation())
+        return {"page": page, "x": loc.x(), "y": loc.y(),
                 "zoom_mode": self.view.zoomMode().name, "zoom": self.view.zoomFactor()}
 
     def apply_state(self, state: dict) -> None:

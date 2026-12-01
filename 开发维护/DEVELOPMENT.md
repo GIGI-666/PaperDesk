@@ -23,7 +23,7 @@
 
 | 要改的行为 | 从哪里入手 |
 | --- | --- |
-| 公式、表格的 HTML 或页面样式 | `ui/markdown_page.py` 可单独调用。滚动、缩放和导航由 `ui/md_viewer.py` 管理。 |
+| 阅读与译文渲染 | 公式、表格和样式在 `ui/markdown_page.py`；缓存读写在 `ui/markdown_cache.py`。滚动和缩放由 `ui/md_viewer.py` 管理，浏览器导航规则在 `ui/reading_web.py`。 |
 | 备份能否恢复 | `storage/backup_store.py` 校验 SQLite 副本和表结构。`services/backup_service.py` 负责保留策略、恢复和回退。 |
 | 论文文件配对或导入决策 | 配对规则在 `importers/file_pairing.py`，按勾选项汇总字段和逐篇提交的逻辑在 `services/import_service.py`。桌面向导与技能导入共用服务。 |
 

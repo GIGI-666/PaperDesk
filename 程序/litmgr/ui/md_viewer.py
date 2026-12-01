@@ -12,84 +12,38 @@
 
 from __future__ import annotations
 
-import hashlib
-import html
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import shiboken6
-from PySide6.QtCore import QTimer, QUrl
-from PySide6.QtWebEngineCore import QWebEnginePage
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget
 
 from ..core.config import config_dir
+from .markdown_cache import cached_page
 from .markdown_page import KATEX_DIR, build_page, render_markdown
-from .utils import open_url
 
 # 保留从阅读器模块直接导入渲染函数的既有接口。
-__all__ = ["KATEX_DIR", "build_page", "render_markdown", "MarkdownViewer", "prewarm", "release_prewarm"]
+__all__ = ["KATEX_DIR", "build_page", "render_markdown", "MarkdownViewer"]
 
 # 用 DOM 中的 CSS 像素恢复页面位置。读取时 Qt 提供了同一比例的滚动坐标。
 _JS_SET_FRAC = ("window.scrollTo(0, %r * Math.max(0, document.documentElement.scrollHeight"
                 " - window.innerHeight))")
 
-_CACHE_PREFIX = "page_"
-_CACHE_VERSION = "v2|"      # 页面模板/渲染方式变化时改动，使旧缓存自动失效
-_CACHE_KEEP = 40            # 最多保留多少个缓存页面
+# 串行解析，避免多个译文同时争用 CPU；只有收到第一项任务才启动线程。
+_RENDERER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="PaperDesk-Markdown")
 
 
-def _prune_cache(directory: Path) -> None:
-    """清理缓存目录：只保留最近使用的若干页面，并顺手删掉旧版本留下的临时文件。"""
+class _PageResult(QObject):
+    ready = Signal(int, str, str)
+
+
+def _prepare_page(result: _PageResult, request: int, directory: Path, source: Path | str) -> None:
     try:
-        pages = sorted(directory.glob(f"{_CACHE_PREFIX}*.html"), key=lambda p: p.stat().st_mtime,
-                       reverse=True)
-        for old in pages[_CACHE_KEEP:]:
-            old.unlink(missing_ok=True)
-        for legacy in directory.glob("view_*.html"):
-            legacy.unlink(missing_ok=True)
-    except OSError:
-        pass   # 清理失败不影响阅读
-
-
-_warm_page: QWebEnginePage | None = None
-
-
-def prewarm() -> None:
-    """提前启动 QtWebEngine（浏览器进程、默认配置），让第一次打开阅读窗口不用再等。
-
-    程序启动、主窗口显示后空闲时调用一次；退出前调用 release_prewarm()。
-    """
-    global _warm_page
-    if _warm_page is None:
-        _warm_page = QWebEnginePage()
-        _warm_page.setHtml("<html></html>")
-
-
-def release_prewarm() -> None:
-    """释放预热用的页面（必须在 QApplication 结束前，否则 WebEngine 会报告资源未释放）。"""
-    global _warm_page
-    if _warm_page is not None:
-        shiboken6.delete(_warm_page)
-        _warm_page = None
-
-
-class _ReadingPage(QWebEnginePage):
-    """允许阅读当前生成的页面，读者主动点击的网页链接交给系统浏览器。"""
-
-    def __init__(self, parent) -> None:
-        super().__init__(parent)
-        self.document_url = QUrl()
-
-    def acceptNavigationRequest(self, url, kind, is_main_frame) -> bool:
-        if not is_main_frame:
-            return False
-        if self.document_url.isEmpty():
-            return url.scheme() == "data"
-        if url.isLocalFile() and url.toLocalFile() == self.document_url.toLocalFile():
-            return True
-        if kind == QWebEnginePage.NavigationTypeLinkClicked and url.scheme() in ("https", "http"):
-            open_url(url.toString())
-        return False
+        page = cached_page(directory, source)
+    except Exception as exc:
+        result.ready.emit(request, "", f"无法加载翻译：{exc}")
+    else:
+        result.ready.emit(request, str(page), "")
 
 
 class MarkdownViewer(QWidget):
@@ -112,28 +66,46 @@ class MarkdownViewer(QWidget):
             bar.addWidget(w)
         bar.addStretch(1)
         lay.addLayout(bar)
-        self.web = QWebEngineView()
-        self.web.setPage(_ReadingPage(self.web))
-        lay.addWidget(self.web, 1)
+        self._web = None
+        self._zoom_factor = 1.0
+        self._message = QLabel()
+        self._message.setTextFormat(Qt.PlainText)
+        self._message.setAlignment(Qt.AlignCenter)
+        self._stack = QStackedWidget()
+        self._stack.addWidget(self._message)
+        lay.addWidget(self._stack, 1)
         self._dir = config_dir() / "阅读缓存"
-        self._dir.mkdir(parents=True, exist_ok=True)
-        _prune_cache(self._dir)
+        self._result = _PageResult()
+        self._result.ready.connect(self._page_ready)
+        self._request = 0
+        self._future = None
         # 阅读位置：用“滚动比例(0~1)”表示，缩放后也仍然对得上
         self._pending_frac: float | None = None
         self._restore_timer = QTimer(self)
         self._restore_timer.setSingleShot(True)
         self._restore_timer.setInterval(150)
         self._restore_timer.timeout.connect(self._restore_scroll)
-        self.web.loadFinished.connect(self._on_load_finished)
+
+    @property
+    def web(self):
+        """首次显示译文时初始化浏览器，让窗口和 PDF 可以先显示。"""
+        if self._web is None:
+            from .reading_web import create_reading_view
+            self._web = create_reading_view(self)
+            self._stack.addWidget(self._web)
+            self._web.setZoomFactor(self._zoom_factor)
+            self._web.loadFinished.connect(self._on_load_finished)
+        return self._web
 
     # ---------- 阅读状态（供“阅读历史”保存/还原） ----------
     def get_state(self) -> dict:
-        page = self.web.page()
-        distance = max(1.0, page.contentsSize().height() - self.web.height())
-        frac = self._pending_frac
-        if frac is None:
-            frac = page.scrollPosition().y() / distance if page.url() == page.document_url else 0.0
-        return {"frac": max(0.0, min(1.0, frac)), "zoom": self.web.zoomFactor()}
+        frac = self._pending_frac or 0.0
+        if self._pending_frac is None and self._web is not None:
+            page = self._web.page()
+            if not page.document_url.isEmpty() and page.url() == page.document_url:
+                distance = max(1.0, page.contentsSize().height() - self._web.height())
+                frac = page.scrollPosition().y() / distance
+        return {"frac": max(0.0, min(1.0, frac)), "zoom": self._zoom_factor}
 
     def apply_state(self, state: dict) -> None:
         """还原滚动位置与字号；需在 load_text() 之前或之后紧接着调用。"""
@@ -144,14 +116,19 @@ class MarkdownViewer(QWidget):
             frac = float(state.get("frac", 0.0))
         except (ValueError, TypeError, OverflowError):
             return
-        self.web.setZoomFactor(max(0.4, min(3.0, zoom)))
+        self._set_zoom(zoom)
         self._pending_frac = max(0.0, min(1.0, frac))
-        if self.web.page().document_url.isValid() and not self.web.page().isLoading():
+        if (self._web is not None and self._stack.currentWidget() is self._web
+                and self._web.url() == self._web.page().document_url and not self._web.page().isLoading()):
             self._restore_timer.start()
 
     def _on_load_finished(self, ok: bool) -> None:
-        if ok and self._pending_frac is not None:
-            # 等公式及本地字体排版完成，再按比例恢复滚动位置。
+        page = self.web.page()
+        if page.document_url.isEmpty() or page.isLoading() or page.url() != page.document_url:
+            return
+        if not ok:
+            self.show_message("无法打开翻译缓存，请重新选择这份译文。")
+        elif self._pending_frac is not None:
             self._restore_timer.start()
 
     def _restore_scroll(self) -> None:
@@ -159,38 +136,59 @@ class MarkdownViewer(QWidget):
             self.web.page().runJavaScript(_JS_SET_FRAC % self._pending_frac)
             self._pending_frac = None
 
-    def load_text(self, text: str) -> None:
-        """显示一段 markdown 文本。"""
-        # 页面按“内容哈希”缓存：同一份翻译再次打开（如从最近阅读还原）直接复用，跳过耗时的渲染；
-        # 文件名由内容决定，也就不会出现加载时被覆盖的问题
-        # （KaTeX 的路径也计入：程序文件夹挪动后，页面里写死的资源路径会变，旧缓存要失效）
-        key = hashlib.sha1(
-            f"{_CACHE_VERSION}{KATEX_DIR}|{text}".encode("utf-8", "surrogatepass")).hexdigest()
-        f = self._dir / f"{_CACHE_PREFIX}{key}.html"
-        if not f.exists():
-            f.write_text(build_page(text), encoding="utf-8")
-            _prune_cache(self._dir)
-        else:
-            f.touch()    # 刷新“最近使用”时间，清理时优先保留
-        url = QUrl.fromLocalFile(str(f))
-        page = self.web.page()
-        if not page.document_url.isEmpty() and page.document_url != url:
-            self._restore_timer.stop()
-            self._pending_frac = None
-        page.document_url = url
-        self.web.setUrl(url)
-
-    def show_message(self, text: str) -> None:
+    def cancel_load(self) -> None:
+        """取消排队中的任务，并丢弃仍在运行的旧结果。"""
+        self._request += 1
+        if self._future is not None:
+            self._future.cancel()
+            self._future = None
         self._restore_timer.stop()
         self._pending_frac = None
-        self.web.page().document_url = QUrl()
-        self.web.setHtml(f"<body style='font-family:sans-serif;color:#777;padding:30px'>"
-                         f"{html.escape(text)}</body>")
+        if self._web is not None:
+            self._web.page().document_url = QUrl()
+
+    def show_message(self, text: str) -> None:
+        """用纯文本提示替换当前页面，忽略此前尚未结束的加载。"""
+        self.cancel_load()
+        self._message.setText(text)
+        self._stack.setCurrentWidget(self._message)
+
+    def load_text(self, source: str | Path) -> None:
+        """显示 Markdown 文本或本地译文。文件读取和长文渲染在后台进行。"""
+        initial_frac = self._pending_frac if self._request == 0 else None
+        self.show_message("正在加载翻译…")
+        self._pending_frac = initial_frac
+        if isinstance(source, str) and len(source) <= 2048:
+            _prepare_page(self._result, self._request, self._dir, source)
+        else:
+            self._future = _RENDERER.submit(_prepare_page, self._result, self._request,
+                                            self._dir, source)
+
+    @Slot(int, str, str)
+    def _page_ready(self, request: int, path: str, error: str) -> None:
+        if request != self._request:
+            return
+        self._future = None
+        if error:
+            self.show_message(error)
+            return
+        url = QUrl.fromLocalFile(path)
+        self.web.page().document_url = url
+        self._stack.setCurrentWidget(self.web)  # 隐藏的 Chromium 页面会延后首次排版。
+        if self.web.url() == url and not self.web.page().isLoading():
+            self._on_load_finished(True)
+        else:
+            self.web.setUrl(url)
 
     def find(self, forward: bool = True) -> None:
-        text = self.find_edit.text()
-        flags = QWebEnginePage.FindFlag(0) if forward else QWebEnginePage.FindFlag.FindBackward
-        self.web.findText(text, flags)
+        if self._web is not None:
+            flags = self._web.page().FindFlag
+            self._web.findText(self.find_edit.text(), flags(0) if forward else flags.FindBackward)
 
     def zoom(self, factor: float) -> None:
-        self.web.setZoomFactor(max(0.4, min(3.0, self.web.zoomFactor() * factor)))
+        self._set_zoom(self._zoom_factor * factor)
+
+    def _set_zoom(self, zoom: float) -> None:
+        self._zoom_factor = max(0.4, min(3.0, zoom))
+        if self._web is not None:
+            self._web.setZoomFactor(self._zoom_factor)

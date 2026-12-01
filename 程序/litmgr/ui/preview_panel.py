@@ -25,6 +25,7 @@ class PreviewPanel(QWidget):
     def __init__(self, ctx: AppContext, parent=None) -> None:
         super().__init__(parent)
         self.ctx = ctx
+        self._shown: tuple[int, int | None] | None = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.browser = QTextBrowser()
@@ -38,8 +39,16 @@ class PreviewPanel(QWidget):
         lay.addLayout(row)
         self.show_selection([])
 
+    def invalidate(self, paper_id: int | None = None) -> None:
+        """相关论文或全库数据变化后，让下一次刷新重新读取预览。"""
+        if paper_id is None or self._shown == (1, paper_id):
+            self._shown = None
+
     def show_selection(self, ids: list[int]) -> None:
-        """按当前选中的论文 id 更新预览与按钮可用状态。"""
+        """选中一篇时显示其资料，多选时只显示篇数。"""
+        selection = (len(ids), ids[0] if len(ids) == 1 else None)
+        if selection == self._shown:
+            return
         self.open_btn.setEnabled(len(ids) == 1)
         self.read_btn.setEnabled(bool(ids))
         if len(ids) == 1 and self.ctx.papers.exists(ids[0]):
@@ -49,6 +58,8 @@ class PreviewPanel(QWidget):
                                  "可右键批量操作，或点工具栏“对比选中论文”。</p>")
         else:
             self.browser.setHtml("<p style='color:#888'>选中一篇论文查看预览；双击或回车打开详情。</p>")
+
+        self._shown = selection
 
     def _paper_html(self, paper_id: int) -> str:
         p = self.ctx.papers.get(paper_id)

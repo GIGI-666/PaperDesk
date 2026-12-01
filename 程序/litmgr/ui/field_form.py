@@ -19,6 +19,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMenu,
                                QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
+from ..core.models import Paper
 from ..services.app_context import AppContext
 from .field_widgets import FieldEditor, create_editor
 from .utils import guarded
@@ -60,6 +61,7 @@ class PaperFieldForm(QScrollArea):
         lay = QVBoxLayout(root)
         self.editors.clear()
         self.pending_box = QGroupBox("待归类内容（导入时无法识别的内容）")
+        self._shown_pending = []
         self.pending_lay = QVBoxLayout(self.pending_box)
         lay.addWidget(self.pending_box)
 
@@ -87,9 +89,10 @@ class PaperFieldForm(QScrollArea):
         self.refresh(force=True)
 
     # ---------- 刷新 ----------
-    def refresh(self, force: bool = False) -> None:
+    def refresh(self, force: bool = False, *, paper: Paper | None = None) -> None:
         """从数据库重新读取并显示。正在输入的控件不被覆盖（force=True 时覆盖）。"""
-        paper = self.ctx.papers.get(self.paper_id)
+        if paper is None:
+            paper = self.ctx.papers.get(self.paper_id)
         for fid, ed in self.editors.items():
             if not force and ed.is_editing():
                 continue
@@ -99,14 +102,14 @@ class PaperFieldForm(QScrollArea):
 
     def _refresh_pending(self) -> None:
         items = self.ctx.pending.list(self.paper_id)
-        if not items and not self.pending_lay.count():
-            self.pending_box.setVisible(False)
-            return      # 本来就没有待归类内容：不必重建（每次论文变化都会走到这里）
+        self.pending_box.setVisible(bool(items))
+        if items == self._shown_pending:
+            return
+        self._shown_pending = items
         while self.pending_lay.count():
             w = self.pending_lay.takeAt(0).widget()
             if w:
                 w.deleteLater()
-        self.pending_box.setVisible(bool(items))
         for p in items:
             row = QWidget()
             h = QHBoxLayout(row)
@@ -119,8 +122,7 @@ class PaperFieldForm(QScrollArea):
             btn.setText("归入字段 ▾")
             btn.setPopupMode(QToolButton.InstantPopup)
             menu = QMenu(btn)
-            for f in self.ctx.fields.list():
-                menu.addAction(f.name, lambda fid=f.id, pid=p.id: self._assign(pid, fid))
+            menu.aboutToShow.connect(lambda m=menu, pid=p.id: self._fill_assign_menu(m, pid))
             btn.setMenu(menu)
             drop = QPushButton("丢弃")
             drop.clicked.connect(lambda _=False, pid=p.id: self._discard(pid))
@@ -128,6 +130,13 @@ class PaperFieldForm(QScrollArea):
             h.addWidget(btn)
             h.addWidget(drop)
             self.pending_lay.addWidget(row)
+
+    def _fill_assign_menu(self, menu: QMenu, pending_id: int) -> None:
+        # 用户真正打开某一条时才为它创建操作，字段变动后 rebuild 会换掉菜单。
+        if not menu.isEmpty():
+            return
+        for field in self.ctx.fields.list():
+            menu.addAction(field.name, lambda fid=field.id: self._assign(pending_id, fid))
 
     # ---------- 用户操作 ----------
     @guarded

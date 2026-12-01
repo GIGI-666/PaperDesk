@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import Iterable
 
 from ..core.errors import DuplicateError, ValidationError
 from ..core.events import EventBus, Events
@@ -34,8 +35,9 @@ class OrganizeService:
     def tags_of(self, paper_id: int) -> list[Tag]:
         return self.repo.tags_of_paper(paper_id)
 
-    def tag_map(self) -> dict[int, list[str]]:
-        return self.repo.tag_map()
+    def tag_map(self, paper_ids: Iterable[int] | None = None) -> dict[int, list[str]]:
+        """返回选中论文的标签；不传 ID 时读取全库。"""
+        return self.repo.tag_map(paper_ids)
 
     def get_or_create_tag(self, name: str) -> Tag:
         name = name.strip()

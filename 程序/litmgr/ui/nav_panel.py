@@ -72,8 +72,13 @@ class NavPanel(QTreeWidget):
 
     def select_all(self) -> None:
         """回到“全部论文”并通知外界。"""
+        item = self._items.get(ALL)
+        if item is not None and self.currentItem() is not item:
+            self.setCurrentItem(item)  # 选择信号会通知主窗口。
+            return
         self.current_nav = ALL
-        self.reload()
+        if item is None:
+            self.reload()
         self.navChanged.emit(ALL)
 
     # ---------- 选中 ----------

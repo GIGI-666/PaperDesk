@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -29,7 +30,7 @@ from ..core.models import (KIND_ATTACHMENT, KIND_CARD, KIND_PDF, KIND_TRANSLATIO
                            ROLE_ARXIV, ROLE_TITLE, ROLE_TITLE_EN, FieldDef)
 from ..core.textutil import normalize_label
 from ..importers.card_parser import ParsedCard, parse_card_text, read_text_file
-from ..importers.file_pairing import PairGroup, pair_files
+from ..importers.file_pairing import PairGroup, check_cancelled, pair_files
 from .field_service import FieldService
 from .file_service import FileService
 from .organize_service import OrganizeService
@@ -114,16 +115,29 @@ class ImportService:
 
     # ---------- 第一步：生成导入计划 ----------
     def build_plan(self, paths: list[Path]) -> ImportPlan:
-        groups = pair_files([Path(p) for p in paths])
+        """按当前文献库生成导入预览。"""
+        return self.prepare_plan_builder()(paths)
+
+    def prepare_plan_builder(self) -> Callable[..., ImportPlan]:
+        """在数据库线程取快照。返回的函数接受文件列表和可选的 cancelled 谓词。"""
         lookup = self.fields.name_lookup()
         title_f = self.fields.by_role(ROLE_TITLE)
         title_en_f = self.fields.by_role(ROLE_TITLE_EN)
         arxiv_f = self.fields.by_role(ROLE_ARXIV)
         existing = self._existing_index(title_f, title_en_f, arxiv_f)
+        return partial(self._plan_from_files, lookup=lookup, title_f=title_f,
+                       title_en_f=title_en_f, arxiv_f=arxiv_f, existing=existing)
 
+    @staticmethod
+    def _plan_from_files(paths: list[Path], *, lookup: dict[str, int],
+                         title_f: FieldDef | None, title_en_f: FieldDef | None,
+                         arxiv_f: FieldDef | None, existing: dict[tuple[str, str], int],
+                         cancelled: Callable[[], bool] | None = None) -> ImportPlan:
+        groups = pair_files([Path(p) for p in paths], cancelled=cancelled)
         items: list[ImportItem] = []
         batch_keys: set[tuple[str, str]] = set()
         for g in groups:
+            check_cancelled(cancelled)
             parsed = None
             warnings: list[str] = []
             if g.card:
@@ -166,7 +180,7 @@ class ImportService:
                     batch_keys.update(keys)
             items.append(item)
 
-        return ImportPlan(items, self._collect_unknown(items))
+        return ImportPlan(items, ImportService._collect_unknown(items))
 
     def selected_unknown(self, items: list[ImportItem]) -> list[UnknownLabel]:
         """汇总用户本次选择导入的卡片所含未知标签。"""
@@ -191,12 +205,13 @@ class ImportService:
     def _existing_index(self, title_f, title_en_f, arxiv_f) -> dict[tuple[str, str], int]:
         """已有论文的 arXiv 号/标题索引，用于重复检测。"""
         idx: dict[tuple[str, str], int] = {}
-        for p in self.papers.list_titles(include_archived=True):
-            if arxiv_f and (a := _arxiv_of(p.text_of(arxiv_f.id))):
-                idx.setdefault(("arxiv", a), p.id)
-            for f in (title_f, title_en_f):
-                if f and (t := p.text_of(f.id)):
-                    idx.setdefault(("title", normalize_label(t.splitlines()[0])), p.id)
+        fields = [f.id for f in (arxiv_f, title_f, title_en_f) if f]
+        for pid, fid, text in self.papers.field_texts(fields):
+            if arxiv_f and fid == arxiv_f.id:
+                if key := _arxiv_of(text):
+                    idx.setdefault(("arxiv", key), pid)
+            elif text:
+                idx.setdefault(("title", normalize_label(text.splitlines()[0])), pid)
         return idx
 
     # ---------- 第二步：执行导入 ----------

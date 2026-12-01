@@ -9,13 +9,12 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import logging
 import sys
 from contextlib import ExitStack
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QTimer
+from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import APP_NAME, __version__
@@ -34,33 +33,6 @@ def _setup_logging() -> None:
         handlers.append(logging.StreamHandler(sys.stderr))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         handlers=handlers)
-
-
-def _prewarm_reader() -> None:
-    """预热阅读器第一步：提前导入阅读窗口模块（含 QtWebEngine、markdown 库）。失败无影响。
-
-    分两步、间隔一秒做，避免一次性占用界面线程太久；第一次点“阅读”就不用再等这些初始化。
-    """
-    try:
-        importlib.import_module(".ui.reader_window", __package__)   # 只为触发导入
-        QTimer.singleShot(1000, _prewarm_engine)
-    except Exception:  # noqa: BLE001
-        logging.exception("预热阅读器失败（不影响使用）")
-
-
-def _prewarm_engine() -> None:
-    """预热阅读器第二步：启动 QtWebEngine 的浏览器进程。"""
-    try:
-        from .ui.md_viewer import prewarm
-        prewarm()
-    except Exception:  # noqa: BLE001
-        logging.exception("预热 WebEngine 失败（不影响使用）")
-
-
-def _release_prewarm() -> None:
-    viewer = sys.modules.get(f"{__package__}.ui.md_viewer")
-    if viewer is not None:  # 用户快速退出时，阅读引擎可能尚未加载
-        viewer.release_prewarm()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -99,7 +71,6 @@ def main(argv: list[str] | None = None) -> int:
             config = AppConfig.load()
             ctx = AppContext(library)
             cleanup.callback(ctx.close)
-            cleanup.callback(_release_prewarm)
             if config.auto_backup:
                 try:
                     ctx.backup.auto_backup(keep=config.backup_keep)
@@ -108,7 +79,6 @@ def main(argv: list[str] | None = None) -> int:
 
             windows = WindowManager(ctx)
             windows.open_main(config)
-            QTimer.singleShot(1200, _prewarm_reader)
             return app.exec()
     except Exception as exc:
         logging.exception("PaperDesk 运行失败")

@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json
+from typing import Iterable
 
 from ..core.models import Collection, SavedView, Tag
-from .database import Database, now_str
+from .database import Database, id_batches, now_str
 
 
 class OrganizeRepo:
@@ -44,13 +45,17 @@ class OrganizeRepo:
             "WHERE pt.paper_id=? ORDER BY t.name", (paper_id,))
         return [Tag(r["id"], r["name"], r["color"]) for r in rows]
 
-    def tag_map(self) -> dict[int, list[str]]:
-        """所有论文的标签名（列表“标签”列用）。"""
+    def tag_map(self, paper_ids: Iterable[int] | None = None) -> dict[int, list[str]]:
+        """读取指定论文的标签名，省略 ID 时取全库。"""
         out: dict[int, list[str]] = {}
-        for r in self.db.query(
-                "SELECT pt.paper_id, t.name FROM paper_tag pt JOIN tag t ON t.id=pt.tag_id "
-                "ORDER BY t.name"):
-            out.setdefault(r["paper_id"], []).append(r["name"])
+        for ids in id_batches(paper_ids):
+            if ids == []:
+                continue
+            sql = "SELECT pt.paper_id, t.name FROM paper_tag pt JOIN tag t ON t.id=pt.tag_id"
+            if ids is not None:
+                sql += f" WHERE pt.paper_id IN ({','.join('?' * len(ids))})"
+            for r in self.db.query(sql + " ORDER BY t.name", ids or ()):
+                out.setdefault(r["paper_id"], []).append(r["name"])
         return out
 
     def paper_ids_with_tag(self, tag_id: int) -> set[int]:

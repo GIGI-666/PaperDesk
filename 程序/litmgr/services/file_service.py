@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
+from typing import Iterable
 
 from ..core.events import EventBus, Events
 from ..core.models import KIND_TRANSLATION, PaperFile
@@ -46,7 +48,7 @@ class FileService:
         with db.transaction():
             rel, digest = self.fs.add_file(
                 paper_id, kind, src,
-                on_created=lambda path: db.on_rollback(lambda: self._remove_unreferenced(path)))
+                on_created=lambda path: db.on_rollback(lambda: self._remove_unreferenced([path])))
             fid = self.files.add(paper_id, kind, rel, display_name or src.name, subtype, digest)
             if kind == KIND_TRANSLATION:
                 self.index_translation(paper_id, fid, rel)
@@ -62,12 +64,13 @@ class FileService:
         with self.files.db.transaction():
             self.search.remove_file(file_id)
             self.files.delete(file_id)
-            self.files.db.on_commit(lambda: self._remove_unreferenced(f.rel_path))
+            self.files.db.on_commit(lambda: self._remove_unreferenced([f.rel_path]))
         self.events.publish(Events.FILES_CHANGED, paper_id=f.paper_id)
 
-    def _remove_unreferenced(self, rel_path: str) -> None:
-        if not self.files.uses_path(rel_path):
-            self.fs.remove_file(rel_path)
+    def _remove_unreferenced(self, rel_paths: Iterable[str]) -> None:
+        with ExitStack() as cleanup:
+            for rel_path in self.files.unreferenced(rel_paths):
+                cleanup.callback(self.fs.remove_file, rel_path)
 
     def set_subtype(self, file_id: int, subtype: str) -> None:
         f = self.files.get(file_id)
@@ -84,13 +87,17 @@ class FileService:
 
     def remove_for_paper(self, paper_id: int) -> None:
         """清除文件索引，待论文删除提交后移除其已登记、且不再共享的文件。"""
-        for f in self.files.list_for_paper(paper_id):
+        records = self.files.list_for_paper(paper_id)
+        for f in records:
             self.search.remove_file(f.id)
-            self.files.db.on_commit(lambda path=f.rel_path: self._remove_unreferenced(path))
+        self.files.db.on_commit(lambda: self._remove_unreferenced(f.rel_path for f in records))
 
-    def reindex_translations(self, paper_id: int) -> None:
-        for f in self.files.list_for_paper(paper_id, KIND_TRANSLATION):
-            self.index_translation(paper_id, f.id, f.rel_path)
+    def reindex_translations(self, paper_id: int | None = None) -> None:
+        """重建指定论文的翻译索引；全库重建时一次读取所有翻译记录。"""
+        files = (self.files.list_kind(KIND_TRANSLATION) if paper_id is None else
+                 self.files.list_for_paper(paper_id, KIND_TRANSLATION))
+        for f in files:
+            self.index_translation(f.paper_id, f.id, f.rel_path)
 
     # ---------- 多余文件 ----------
     def find_orphans(self) -> list[Path]:

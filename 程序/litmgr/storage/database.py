@@ -23,11 +23,24 @@ from typing import Any, Callable, Iterable, Iterator
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 _MIGRATION_RE = re.compile(r"^(\d{4})_.*\.sql$")
+ID_BATCH_SIZE = 400
 
 
 def now_str() -> str:
     """统一的时间戳格式（本地时间，到秒）。"""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def id_batches(ids: Iterable[int] | None) -> Iterator[list[int] | None]:
+    """将 ID 条件分批绑定；两组条件同用时仍低于 SQLite 的 999 参数兼容下限。"""
+    if ids is None:
+        yield None
+        return
+    unique = list(dict.fromkeys(ids))
+    if not unique:
+        yield []
+    for start in range(0, len(unique), ID_BATCH_SIZE):
+        yield unique[start:start + ID_BATCH_SIZE]
 
 
 class Database:

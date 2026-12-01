@@ -22,7 +22,6 @@ from ..core.field_types import get_type
 from ..core.models import (READ_STATUS, ROLE_ARXIV, ROLE_TITLE, ROLE_TITLE_EN, FieldDef,
                            FieldValue, Paper)
 from ..storage.log_repo import LogRepo
-from ..storage.note_repo import NoteRepo
 from ..storage.paper_repo import PaperRepo
 from ..storage.search_repo import SearchRepo
 from .field_service import FieldService
@@ -31,13 +30,12 @@ from .file_service import FileService
 
 class PaperService:
     def __init__(self, paper_repo: PaperRepo, search_repo: SearchRepo, log_repo: LogRepo,
-                 note_repo: NoteRepo, fields: FieldService, files: FileService,
+                 fields: FieldService, files: FileService,
                  events: EventBus) -> None:
         self.papers = paper_repo
         self.files = files
         self.search = search_repo
         self.log = log_repo
-        self.notes = note_repo
         self.fields = fields
         self.events = events
 
@@ -66,8 +64,9 @@ class PaperService:
             raise NotFoundError(f"论文不存在: {paper_id}")
         return self._fill_titles(found)[0]
 
-    def get_many(self, paper_ids: list[int]) -> list[Paper]:
-        return self._fill_titles(self.papers.load_papers(paper_ids))
+    def get_many(self, paper_ids: list[int], field_ids: Iterable[int] | None = None) -> list[Paper]:
+        """按给定顺序读取论文，可限定需要展示的字段。"""
+        return self.list_all(True, field_ids, paper_ids=paper_ids)
 
     def titles_of(self, paper_ids: list[int]) -> dict[int, str]:
         """一次查询取多篇论文的显示标题 {论文id: 标题}；不存在的论文不在结果里。"""
@@ -78,13 +77,15 @@ class PaperService:
 
     def list_all(self, include_archived: bool = False,
                  field_ids: Iterable[int] | None = None, *,
-                 paper_ids: Iterable[int] | None = None) -> list[Paper]:
+                 paper_ids: Iterable[int] | None = None, read_status: str | None = None,
+                 min_rating: int = 0) -> list[Paper]:
         """列出论文。field_ids 为 None 时读取全部字段值；否则只读取这些字段
         （加上用于生成标题的字段）。paper_ids 可限制为检索候选论文。"""
         tf = self._title_fields()
         load_ids = None if field_ids is None else set(field_ids) | {f.id for f in tf}
-        papers = self._fill_titles(self.papers.load_papers(paper_ids, field_ids=load_ids), tf)
-        return papers if include_archived else [p for p in papers if not p.archived]
+        papers = self.papers.load_papers(paper_ids, field_ids=load_ids, include_archived=include_archived,
+                                         read_status=read_status, min_rating=min_rating)
+        return self._fill_titles(papers, tf)
 
     def list_titles(self, include_archived: bool = False) -> list[Paper]:
         """轻量列表：只读取标题相关字段（选择论文的对话框等只需要标题的场合用）。"""
@@ -96,6 +97,10 @@ class PaperService:
     def get_field_text(self, paper_id: int, field_id: int) -> str:
         """读取某论文某字段当前的文本（没有则为空串）。"""
         return self.papers.get_value(paper_id, field_id).text
+
+    def field_texts(self, field_ids: Iterable[int]) -> Iterable[tuple[int, int, str]]:
+        """批量读取指定字段的原文，用于构建导入查重快照。"""
+        return self.papers.field_texts(field_ids)
 
     def transaction(self):
         """事务上下文：with 块内的多步修改要么全部成功，要么全部撤销（可嵌套）。"""
@@ -181,9 +186,5 @@ class PaperService:
     def reindex_all(self) -> None:
         """重建全文索引（恢复备份、手动修复时用）。"""
         with self.papers.db.transaction():     # 整体一个事务：几千篇时从几十秒降到几秒
-            self.search.clear()
-            for p in self.papers.load_papers():
-                for fid, val in p.values.items():
-                    self.search.index_field(p.id, fid, val.text)
-                self.search.index_notes(p.id, self.notes.all_text(p.id))
-                self.files.reindex_translations(p.id)
+            self.search.rebuild_database_text()
+            self.files.reindex_translations()

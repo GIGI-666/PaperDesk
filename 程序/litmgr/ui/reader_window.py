@@ -18,6 +18,7 @@ from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QMainWindow,
                                QPushButton, QSplitter, QVBoxLayout, QWidget)
 
+from ..core.errors import NotFoundError
 from ..core.events import Events
 from ..core.models import KIND_PDF, KIND_TRANSLATION
 from ..services.app_context import AppContext
@@ -37,6 +38,8 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
         self.ctx, self.windows, self.paper_id = ctx, windows, paper_id
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.resize(1500, 900)
+        if not self._update_title():
+            raise NotFoundError(f"论文不存在：{self.paper_id}")
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -69,7 +72,9 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
 
         self.split = QSplitter(Qt.Horizontal)
         self.pdf = PdfViewer()
-        self.md = MarkdownViewer()
+        self.md = MarkdownViewer()  # 此时只有工具栏，实际显示译文时才会初始化浏览器。
+        self._loaded_pdf = self._loaded_md = None
+        self._saved_positions = {}
         self.split.addWidget(self.pdf)
         self.split.addWidget(self.md)
         self.split.setSizes([750, 750])
@@ -84,15 +89,22 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
             self.show_file(file_id, load=False)
         if restore_state:
             self._select_files_from_state(restore_state)
-        self._load_pdf()
-        self._load_md()
-        self._update_title()
         if restore_state:
             self.apply_state(restore_state)
+        else:
+            self._apply_visibility()
         # 记入“最近阅读”（保留这篇论文上次关闭时的状态，直到本次关闭时覆盖）
         self.ctx.reading.record_open(self.paper_id)
 
     # ---------- 阅读状态：保存与还原 ----------
+    def _position(self, box, loaded, viewer) -> dict:
+        fid = box.currentData()
+        if fid in self._saved_positions:
+            return self._saved_positions[fid]
+        if loaded is not None and loaded[0] == fid:
+            return viewer.get_state()
+        return {}
+
     def capture_state(self) -> dict:
         """收集当前页面状态：选了哪些文件、显示哪几栏、两栏比例、PDF 页码/缩放、翻译滚动位置、窗口位置大小。"""
         return {
@@ -101,8 +113,8 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
             "show_pdf": self.show_pdf.isChecked(),
             "show_md": self.show_md.isChecked(),
             "sizes": self.split.sizes(),
-            "pdf": self.pdf.get_state(),
-            "md": self.md.get_state(),
+            "pdf": self._position(self.pdf_box, self._loaded_pdf, self.pdf),
+            "md": self._position(self.md_box, self._loaded_md, self.md),
             "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
         }
 
@@ -120,7 +132,9 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
             self.restoreGeometry(QByteArray.fromBase64(geo.encode("ascii")))
         for cb, key in ((self.show_pdf, "show_pdf"), (self.show_md, "show_md")):
             if cb.isEnabled() and key in st:
+                cb.blockSignals(True)
                 cb.setChecked(bool(st[key]))
+                cb.blockSignals(False)
         sizes = st.get("sizes")
         if (isinstance(sizes, list) and len(sizes) == 2
                 and all(isinstance(s, int) and 0 <= s < 2**31 for s in sizes) and any(sizes)):
@@ -128,10 +142,11 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
             total = float(sum(sizes))
             ratio = [s / total for s in sizes]
             QTimer.singleShot(0, self, lambda: self._apply_split_ratio(ratio))
-        if self.pdf_box.currentData() == st.get("pdf_file"):
-            self.pdf.apply_state(st.get("pdf") or {})
-        if self.md_box.currentData() == st.get("md_file"):
-            self.md.apply_state(st.get("md") or {})
+        for box, key in ((self.pdf_box, "pdf"), (self.md_box, "md")):
+            fid = box.currentData()
+            if fid is not None and fid == st.get(key + "_file"):
+                self._saved_positions[fid] = st.get(key) or {}
+        self._apply_visibility()
 
     def _apply_split_ratio(self, ratio: list[float]) -> None:
         total = max(self.split.width(), 2)
@@ -142,7 +157,8 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
         cur_pdf, cur_md = self.pdf_box.currentData(), self.md_box.currentData()
         self.pdf_box.clear()
         self.md_box.clear()
-        for f in self.ctx.files.list(self.paper_id):
+        self._files = {f.id: f for f in self.ctx.files.list(self.paper_id)}
+        for f in self._files.values():
             if f.kind == KIND_PDF:
                 self.pdf_box.addItem(f"[{f.subtype or 'PDF'}] {f.display_name}", f.id)
             elif f.kind == KIND_TRANSLATION:
@@ -151,66 +167,71 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
         self.md_box.setCurrentIndex(max(self.md_box.findData(cur_md), 0))
         self.show_pdf.setEnabled(self.pdf_box.count() > 0)
         self.show_md.setEnabled(self.md_box.count() > 0)
-        self._apply_visibility()
-        # 当前正在看的文件被移除/换成别的文件时，重新加载
-        if not load:
-            return
-        if self.pdf_box.currentData() != cur_pdf and self.pdf_box.count():
-            self._load_pdf()
-        if self.md_box.currentData() != cur_md and self.md_box.count():
-            self._load_md()
+        if load:
+            self._apply_visibility()
 
     def _apply_visibility(self, *_a) -> None:
-        self.pdf.setVisible(self.show_pdf.isChecked() and self.pdf_box.count() > 0)
-        self.md.setVisible(self.show_md.isChecked() and self.md_box.count() > 0)
+        pdf = self._files.get(self.pdf_box.currentData())
+        md = self._files.get(self.md_box.currentData())
+        self.pdf.setVisible(self.show_pdf.isChecked() and pdf is not None)
+        self.md.setVisible(self.show_md.isChecked() and md is not None)
+        if pdf is None and self._loaded_pdf is not None:
+            self.pdf.doc.close()
+            self._loaded_pdf = None
+        if md is None and self._loaded_md is not None:
+            self.md.cancel_load()
+            self._loaded_md = None
+        if pdf and self.show_pdf.isChecked():
+            if self._loaded_pdf != (pdf.id, pdf.rel_path, pdf.sha256):
+                self._load_pdf()
+            self.pdf.apply_state(self._saved_positions.pop(pdf.id, {}))
+        if md and self.show_md.isChecked():
+            if self._loaded_md != (md.id, md.rel_path, md.sha256):
+                self._load_md()
+            self.md.apply_state(self._saved_positions.pop(md.id, {}))
 
     def show_file(self, file_id: int, load: bool = True) -> None:
         """切换到指定文件（PDF 或翻译）。load=False 时只选中不加载（由调用方随后统一加载）。"""
-        for box, loader, cb in ((self.pdf_box, self._load_pdf, self.show_pdf),
-                                (self.md_box, self._load_md, self.show_md)):
+        for box, cb in ((self.pdf_box, self.show_pdf), (self.md_box, self.show_md)):
             i = box.findData(file_id)
             if i >= 0:
-                changed = box.currentIndex() != i
                 box.setCurrentIndex(i)
                 cb.setChecked(True)
-                if load and changed:
-                    loader()
+                if load:
+                    self._apply_visibility()
                 return
 
     # ---------- 加载 ----------
     @guarded
     def _load_pdf(self) -> None:
-        fid = self.pdf_box.currentData()
-        if fid is None:
-            return
-        f = next(x for x in self.ctx.files.list(self.paper_id) if x.id == fid)
-        self.pdf.load(str(self.ctx.files.abs_path(f)))
+        f = self._files.get(self.pdf_box.currentData())
+        if f and self.show_pdf.isChecked():
+            self._loaded_pdf = (f.id, f.rel_path, f.sha256)
+            self.pdf.load(str(self.ctx.files.abs_path(f)))
 
     @guarded
     def _load_md(self) -> None:
-        fid = self.md_box.currentData()
-        if fid is None:
-            return
-        f = next(x for x in self.ctx.files.list(self.paper_id) if x.id == fid)
-        try:
-            self.md.load_text(self.ctx.files.read_text(f))
-        except OSError as e:
-            self.md.show_message(f"无法读取翻译文件：{e}")
+        f = self._files.get(self.md_box.currentData())
+        if f and self.show_md.isChecked():
+            self._loaded_md = (f.id, f.rel_path, f.sha256)
+            self.md.load_text(self.ctx.files.abs_path(f))
 
     @guarded
     def _open_external(self) -> None:
-        fid = self.pdf_box.currentData()
-        if fid is not None:
-            f = next(x for x in self.ctx.files.list(self.paper_id) if x.id == fid)
+        f = self._files.get(self.pdf_box.currentData())
+        if f:
             open_path(self.ctx.files.abs_path(f))
 
-    def _update_title(self) -> None:
-        self.setWindowTitle(f"阅读 - {self.ctx.papers.get(self.paper_id).title}")
+    def _update_title(self) -> bool:
+        title = self.ctx.papers.titles_of([self.paper_id]).get(self.paper_id)
+        if title is None:
+            return False
+        self.setWindowTitle(f"阅读 - {title}")
+        return True
 
     # ---------- 事件 ----------
     def _on_library_changed(self, **_kw) -> None:
-        if self.ctx.papers.exists(self.paper_id):
-            self._update_title()
+        if self._update_title():
             self._reload_lists()
         else:
             self.close()
@@ -220,7 +241,7 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
             self._reload_lists()
 
     def _on_paper_changed(self, paper_id=None, **_kw) -> None:
-        if paper_id in (None, self.paper_id) and self.ctx.papers.exists(self.paper_id):
+        if paper_id in (None, self.paper_id):
             self._update_title()
 
     def _on_deleted(self, paper_id=None, **_kw) -> None:
@@ -233,6 +254,7 @@ class ReaderWindow(EventSubscriberMixin, QMainWindow):
             self.ctx.reading.save_state(self.paper_id, self.capture_state())
         except Exception:  # noqa: BLE001
             log.exception("保存阅读状态失败")
+        self.md.cancel_load()
         self.unsubscribe_all()
         self.closed.emit()
         super().closeEvent(e)

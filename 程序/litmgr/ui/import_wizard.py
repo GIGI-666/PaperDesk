@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import html
 from pathlib import Path
+from threading import Event
+from typing import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+import shiboken6
+from PySide6.QtCore import QObject, QThreadPool, Qt, Signal
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QListWidget,
                                QProgressDialog, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem,
                                QTextBrowser, QVBoxLayout, QWidget)
@@ -31,12 +33,35 @@ ACTIONS = [(ACT_PENDING, "暂存到“待归类内容”"), (ACT_MERGE, "并入�
            (ACT_FIELD, "映射到已有字段（并记住）"), (ACT_NEW, "新建字段"), (ACT_IGNORE, "忽略")]
 
 
+class _PlanJob(QObject):
+    """后台只做文件配对与解析，结果在界面线程取回。"""
+
+    finished = Signal()
+
+    def __init__(self, build: Callable[..., ImportPlan], paths: list[Path]) -> None:
+        super().__init__()
+        self.build, self.paths = build, paths
+        self.cancelled = Event()
+        self.plan: ImportPlan | None = None
+        self.error: Exception | None = None
+
+    def run(self) -> None:
+        """工作线程解析本次选择的文件，完成或失败均通知界面。"""
+        try:
+            self.plan = self.build(self.paths, cancelled=self.cancelled.is_set)
+        except Exception as exc:
+            self.error = exc
+        finally:
+            self.finished.emit()
+
+
 class ImportWizard(QDialog):
     def __init__(self, parent, ctx: AppContext) -> None:
         super().__init__(parent)
         self.ctx = ctx
         self.paths: list[Path] = []
         self.plan: ImportPlan | None = None
+        self._preview_dialog: QProgressDialog | None = None
         self.setWindowTitle("导入论文")
         self.resize(1000, 640)
 
@@ -249,9 +274,39 @@ class ImportWizard(QDialog):
         self.next_btn.setEnabled(bool(self.paths) if i == 0 else True)
 
     def _back(self) -> None:
+        if self._preview_dialog is not None:
+            self._preview_dialog.reject()
         i = self.stack.currentIndex()
         self.stack.setCurrentIndex(max(0, i - 1))
         self._update_nav()
+
+    def _build_plan(self) -> ImportPlan | None:
+        """主线程读取数据库快照，取消或关闭时停止本次文件扫描。"""
+        if self._preview_dialog is not None:
+            self._preview_dialog.reject()
+        task = _PlanJob(self.ctx.imports.prepare_plan_builder(), self.paths.copy())
+        progress = QProgressDialog("正在匹配文件并解析论文卡片…", "取消预览", 0, 0, self)
+        progress.setWindowTitle("准备导入预览")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.canceled.connect(progress.reject)
+        progress.rejected.connect(task.cancelled.set)
+        task.finished.connect(progress.accept, Qt.QueuedConnection)
+        self.finished.connect(progress.reject)
+        self._preview_dialog = progress
+        try:
+            QThreadPool.globalInstance().start(task.run)
+            if progress.exec() != QDialog.Accepted or self._preview_dialog is not progress:
+                return None
+            if task.error is not None:
+                raise task.error
+            return task.plan
+        finally:
+            task.cancelled.set()
+            if self._preview_dialog is progress:
+                self._preview_dialog = None
+            # 关闭所属主窗口时，Qt 可能已连同向导和进度框一起销毁。
+            if shiboken6.isValid(progress):
+                progress.deleteLater()
 
     def _run_import(self):
         """带进度条地执行导入（导入在界面线程里跑，每处理一篇刷新一次界面，避免“假死”）。"""
@@ -278,11 +333,10 @@ class ImportWizard(QDialog):
     def _next(self) -> None:
         i = self.stack.currentIndex()
         if i == 0:
-            QGuiApplication.setOverrideCursor(Qt.WaitCursor)
-            try:
-                self.plan = self.ctx.imports.build_plan(self.paths)
-            finally:
-                QGuiApplication.restoreOverrideCursor()
+            plan = self._build_plan()
+            if plan is None:
+                return
+            self.plan = plan
             self._fill_preview()
             self.stack.setCurrentIndex(1)
         elif i == 1:

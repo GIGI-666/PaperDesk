@@ -9,10 +9,8 @@
 from __future__ import annotations
 
 import secrets
+from functools import cache
 from pathlib import Path
-
-from markdown_it import MarkdownIt
-from mdit_py_plugins.dollarmath import dollarmath_plugin
 
 KATEX_DIR = Path(__file__).resolve().parent.parent / "assets" / "katex"
 
@@ -49,17 +47,18 @@ _PAGE = """<!doctype html>
 </script></body></html>"""
 
 
-_MD: MarkdownIt | None = None
+@cache
+def _parser():
+    from markdown_it import MarkdownIt
+    from mdit_py_plugins.dollarmath import dollarmath_plugin
+    return (MarkdownIt("commonmark", {"html": True, "breaks": False})
+            .enable("table").enable("strikethrough")
+            .use(dollarmath_plugin, allow_space=True, allow_digits=True, double_inline=True))
 
 
 def render_markdown(text: str) -> str:
     """md -> HTML 片段（公式保留为 .math 元素，交给页面里的 KaTeX 渲染）。"""
-    global _MD
-    if _MD is None:      # 解析器配置一次即可复用，不必每次打开都重新构建
-        _MD = (MarkdownIt("commonmark", {"html": True, "breaks": False})
-               .enable("table").enable("strikethrough")
-               .use(dollarmath_plugin, allow_space=True, allow_digits=True, double_inline=True))
-    return _MD.render(text)
+    return _parser().render(text)
 
 
 def build_page(text: str) -> str:

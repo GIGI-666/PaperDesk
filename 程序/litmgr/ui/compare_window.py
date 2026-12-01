@@ -91,7 +91,9 @@ class CompareWindow(EventSubscriberMixin, QMainWindow):
         super().__init__()
         self.ctx, self.windows = ctx, windows
         self.paper_ids = list(paper_ids)
-        self._populating = False
+        self._rebuild_timer = QTimer(self)
+        self._rebuild_timer.setSingleShot(True)
+        self._rebuild_timer.timeout.connect(self.rebuild)
         self._known_fields: set[int] = set()   # 已经出现过的字段 id；新出现的字段默认勾选
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowTitle("论文对比")
@@ -219,10 +221,10 @@ class CompareWindow(EventSubscriberMixin, QMainWindow):
 
     @guarded
     def rebuild(self) -> None:
-        # 先剔除已不存在的论文
-        self.paper_ids = [i for i in self.paper_ids if self.ctx.papers.exists(i)]
+        self._rebuild_timer.stop()
         table = self._current_table()
-        self._populating = True
+        self.paper_ids = [paper.id for paper in table.papers]
+        self.table.blockSignals(True)
         try:
             self.paper_list.clear()
             for p in table.papers:
@@ -250,12 +252,10 @@ class CompareWindow(EventSubscriberMixin, QMainWindow):
                 if self.table.rowHeight(r) > MAX_ROW_HEIGHT:
                     self.table.setRowHeight(r, MAX_ROW_HEIGHT)
         finally:
-            self._populating = False
+            self.table.blockSignals(False)
 
     @guarded
     def _on_item_changed(self, item: QTableWidgetItem) -> None:
-        if self._populating:
-            return
         pid, fid = item.data(Qt.UserRole)
         self.ctx.papers.set_field(pid, fid, item.text())
 
@@ -271,14 +271,17 @@ class CompareWindow(EventSubscriberMixin, QMainWindow):
 
     # ---------- 事件 ----------
     def _defer_rebuild(self) -> None:
-        QTimer.singleShot(0, self, self.rebuild)   # 编辑单元格时触发的事件，等编辑流程结束后再刷新
+        # 同一轮批量修改只重建一次，也避开单元格正在提交编辑的时刻。
+        self._rebuild_timer.start()
 
-    def _on_data_changed(self, **_kw) -> None:
-        self._defer_rebuild()
+    def _on_data_changed(self, paper_id=None, **_kw) -> None:
+        if paper_id is None or paper_id in self.paper_ids:
+            self._defer_rebuild()
 
     def _on_paper_deleted(self, paper_id=None, **_kw) -> None:
-        self.paper_ids = [i for i in self.paper_ids if i != paper_id]
-        self._defer_rebuild()
+        if paper_id in self.paper_ids:
+            self.paper_ids.remove(paper_id)
+            self._defer_rebuild()
 
     def _on_fields_changed(self, **_kw) -> None:
         self._reload_field_list()

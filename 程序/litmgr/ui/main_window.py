@@ -59,6 +59,9 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
         self._build_ui()
         self._building_ui = False
 
+        self._nav_timer = QTimer(self)
+        self._nav_timer.setSingleShot(True)
+        self._nav_timer.timeout.connect(self.nav.reload)
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(60)
@@ -203,7 +206,7 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
         self.refresh()
 
     def _on_organize_changed(self, **_kw) -> None:
-        self.nav.reload()
+        self._nav_timer.start()
         self._schedule_refresh()
 
     # ================= 搜索 =================
@@ -290,7 +293,8 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
         self.ctx.fields.set_show_in_list(field_id, on)
 
     # ================= 刷新 =================
-    def _schedule_refresh(self, **_kw) -> None:
+    def _schedule_refresh(self, paper_id=None, **_kw) -> None:
+        self.preview.invalidate(paper_id)
         self._refresh_timer.start()
 
     def _on_fields_changed(self, **_kw) -> None:
@@ -304,9 +308,13 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
 
     @guarded
     def refresh(self) -> None:
+        self._refresh_timer.stop()
+        if self._nav_timer.isActive():
+            self._nav_timer.stop()
+            self.nav.reload()
         papers = self.ctx.search.run(self._effective_query())
-        self.table.set_papers(papers)
         total = self.ctx.papers.count()
+        self.table.set_papers(papers, all_papers=len(papers) == total)
         self.count_label.setText(f"显示 {len(papers)} / 共 {total} 篇")
         status_in_filter = bool(self.query.read_status) and self.nav_tuple[0] != "status"   # 侧栏选了状态时，这里的状态不生效
         n_cond = len(self.query.conditions) + status_in_filter + bool(self.query.min_rating)

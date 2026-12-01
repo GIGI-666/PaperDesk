@@ -28,8 +28,8 @@ def create_shortcut(root: Path) -> Path:
         raise OSError("此快捷方式仅用于 Windows，其他系统请用 python -m litmgr")
     root = root.resolve()
     pythonw = root / ".venv/Scripts/pythonw.exe"
-    program = root / "程序"
-    icon = program / "litmgr/assets/app-icon.ico"
+    icon = root / "程序/litmgr/assets/app-icon.ico"
+    arguments = "-B -m 程序.litmgr"
     link = root / "PaperDesk.lnk"
     if not pythonw.is_file() or not icon.is_file():
         raise FileNotFoundError("请先安装项目虚拟环境，并确认应用图标已生成")
@@ -39,8 +39,8 @@ $ErrorActionPreference = 'Stop'
 $shortcutShell = New-Object -ComObject WScript.Shell
 $shortcut = $shortcutShell.CreateShortcut({ps_quote(link)})
 $shortcut.TargetPath = {ps_quote(pythonw)}
-$shortcut.Arguments = '-m litmgr'
-$shortcut.WorkingDirectory = {ps_quote(program)}
+$shortcut.Arguments = {ps_quote(arguments)}
+$shortcut.WorkingDirectory = {ps_quote(root)}
 $shortcut.IconLocation = {ps_quote(str(icon) + ',0')}
 $shortcut.Description = 'PaperDesk 文献管理系统'
 $shortcut.Save()
@@ -53,8 +53,8 @@ $result = @{{ target = $check.TargetPath; arguments = $check.Arguments; work = $
     result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                             capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     settings = json.loads(base64.b64decode(result.stdout.strip()).decode("utf-8"))
-    if (not link.is_file() or Path(settings["target"]) != pythonw or settings["arguments"] != "-m litmgr"
-            or Path(settings["work"]) != program or settings["icon"].rsplit(",", 1)[0] != str(icon)):
+    if (not link.is_file() or Path(settings["target"]) != pythonw or settings["arguments"] != arguments
+            or Path(settings["work"]) != root or settings["icon"].rsplit(",", 1)[0] != str(icon)):
         raise ValueError("快捷方式设置校验失败")
     return link
 

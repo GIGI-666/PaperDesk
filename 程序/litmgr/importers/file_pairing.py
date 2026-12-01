@@ -18,9 +18,14 @@
 from __future__ import annotations
 
 import difflib
+import os
 import re
+import stat
+from collections import Counter, defaultdict
+from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from ..core.models import (KIND_ATTACHMENT, KIND_CARD, KIND_PDF, KIND_TRANSLATION,
                            SUBTYPE_APPENDIX, SUBTYPE_MAIN, SUBTYPE_SUPPLEMENT)
@@ -101,39 +106,67 @@ def classify(path: Path) -> FileInfo:
                     title_hint=title, arxiv_hint=arxiv)
 
 
-def collect_files(paths: list[Path]) -> list[Path]:
+def check_cancelled(cancelled: Callable[[], bool] | None) -> None:
+    """调用方取消预览时结束扫描；同步调用可不传回调。"""
+    if cancelled is not None and cancelled():
+        raise CancelledError()
+
+
+def collect_files(paths: list[Path], *, cancelled: Callable[[], bool] | None = None) -> list[Path]:
     """展开用户选择的文件/文件夹（文件夹递归，忽略隐藏文件与 .obsidian 等点目录）。"""
     out: list[Path] = []
     seen: set[Path] = set()   # 同一文件可能同时被“文件夹”和“文件”选中，只保留一份
 
     def add(f: Path) -> None:
+        check_cancelled(cancelled)
         key = f.resolve()
         if key not in seen:
             seen.add(key)
             out.append(f)
 
     for p in paths:
+        check_cancelled(cancelled)
         p = Path(p)
         if p.is_dir():
-            for f in sorted(p.rglob("*")):
-                if f.is_file() and not any(part.startswith(".") for part in f.relative_to(p).parts):
-                    if f.stat().st_size > 0:
-                        add(f)
+            found = []
+            for directory, dirs, files in os.walk(p):
+                check_cancelled(cancelled)
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for name in files:
+                    check_cancelled(cancelled)
+                    if name.startswith("."):
+                        continue
+                    f = Path(directory) / name
+                    try:
+                        info = f.stat()
+                    except FileNotFoundError:
+                        continue  # 扫描过程中被移走的文件不影响同批其他论文。
+                    if stat.S_ISREG(info.st_mode) and info.st_size > 0:
+                        found.append(f)
+            for f in sorted(found):
+                add(f)
         elif p.is_file():
             add(p)
     return out
 
 
-def pair_files(paths: list[Path]) -> list[PairGroup]:
+def pair_files(paths: list[Path], *, cancelled: Callable[[], bool] | None = None) -> list[PairGroup]:
     """把文件配对成论文组。"""
     groups: dict[str, PairGroup] = {}
-    for f in collect_files(paths):
+    index = _GroupIndex()
+    for f in collect_files(paths, cancelled=cancelled):
+        check_cancelled(cancelled)
         info = classify(f)
         if not info.title_key:
             info.title_key = _norm_key(f.stem)
             info.title_hint = f.stem
-        key = _find_group_key(groups, info.title_key)
-        g = groups.setdefault(key, PairGroup(key=key))
+        key = info.title_key
+        if key not in groups:
+            key = _find_group_key(index.candidates(key), key)
+        if key not in groups:
+            groups[key] = PairGroup(key=key)
+            index.add(key)
+        g = groups[key]
         if key != info.title_key:
             g.fuzzy = True
         if not g.title_hint or len(info.title_hint) > len(g.title_hint):
@@ -144,10 +177,49 @@ def pair_files(paths: list[Path]) -> list[PairGroup]:
     return list(groups.values())
 
 
-def _find_group_key(groups: dict[str, PairGroup], key: str) -> str:
-    """精确命中，否则按相似度找最像的已有组，都不像则自成新组。"""
-    if key in groups:
-        return key
+class _GroupIndex:
+    """用共有连续三字串排除一定达不到相似度的分组，候选保留首次出现顺序。"""
+
+    def __init__(self) -> None:
+        self.order: dict[str, int] = {}
+        self.by_length: dict[int, list[str]] = defaultdict(list)
+        self.postings: dict[str, list[tuple[str, int]]] = defaultdict(list)
+
+    @staticmethod
+    def _triples(key: str) -> Counter[str]:
+        return Counter(key[i:i + 3] for i in range(len(key) - 2))
+
+    def add(self, key: str) -> None:
+        self.order[key] = len(self.order)
+        self.by_length[len(key)].append(key)
+        for triple, count in self._triples(key).items():
+            self.postings[triple].append((key, count))
+
+    def candidates(self, key: str) -> list[str]:
+        shared: Counter[str] = Counter()
+        for triple, count in self._triples(key).items():
+            for group, occurrences in self.postings.get(triple, ()):
+                shared[group] += min(count, occurrences)
+        possible = set()
+        required = {}
+        for length, groups in self.by_length.items():
+            total = len(key) + length
+            if total and 2 * min(len(key), length) / total < SIMILARITY:
+                continue
+            # M 个匹配字符最多被其余 U 个字符分成 U+1 段；每段至多损失两个三字串。
+            matches = int(SIMILARITY * total / 2)
+            minimum = matches - 2 * (total - 2 * matches + 1)
+            if minimum <= 0:
+                possible.update(groups)
+            else:
+                required[length] = minimum
+        possible.update(group for group, n in shared.items()
+                        if len(group) in required and n >= required[len(group)])
+        return sorted(possible, key=self.order.__getitem__)
+
+
+def _find_group_key(groups: list[str], key: str) -> str:
+    """按原有相似度选最像的候选，平局时保留最早创建的一组。"""
     best, best_ratio = key, 0.0
     sm = difflib.SequenceMatcher(None)
     sm.set_seq2(key)          # seq2 的预处理只做一次，对每个已有分组复用

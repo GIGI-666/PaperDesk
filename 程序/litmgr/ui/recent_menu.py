@@ -23,6 +23,9 @@ class RecentReadingMenu(EventSubscriberMixin, QObject):
         self.widget = widget          # 弹窗的父窗口（guarded 会用到）
         self.ctx, self.windows = ctx, windows
         self.menu = QMenu("最近阅读(&R)", widget)
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.timeout.connect(self.rebuild)
         self.rebuild()
         # 论文标题变化/论文删除/批量导入时，菜单里的标题也要更新
         for ev in (Events.READING_HISTORY_CHANGED, Events.PAPER_CHANGED, Events.PAPER_DELETED,
@@ -39,11 +42,12 @@ class RecentReadingMenu(EventSubscriberMixin, QObject):
         return btn
 
     def dispose(self) -> None:
+        self._refresh_timer.stop()
         self.unsubscribe_all()
 
     def _schedule_rebuild(self, **_kw) -> None:
         # 延后到当前事件处理结束：避免在菜单项自己的点击回调里把它删掉
-        QTimer.singleShot(0, self, self.rebuild)
+        self._refresh_timer.start()
 
     def rebuild(self) -> None:
         """按阅读历史重建菜单（创建时调用一次，之后由事件触发）。"""

@@ -48,12 +48,18 @@ def package(source: Path, output: Path) -> int:
                 with file.open("rb") as src, z.open(entry, "w") as dst:
                     shutil.copyfileobj(src, dst)
         with zipfile.ZipFile(archive) as z:
-            if z.testzip() is not None or len(z.namelist()) != len(files):
+            if len(z.namelist()) != len(files):
                 raise ValueError("技能 ZIP 完整性检查失败")
             for file in files:
                 member = (package_dir / file.relative_to(source)).as_posix()
-                if z.read(member) != file.read_bytes():
-                    raise ValueError(f"ZIP 内容不一致：{member}")
+                # 读取到成员末尾时 zipfile 会校验 CRC，同时逐块比对源文件。
+                with file.open("rb") as source_stream, z.open(member) as packed:
+                    while True:
+                        chunk = source_stream.read(1024 * 1024)
+                        if chunk != packed.read(1024 * 1024):
+                            raise ValueError(f"ZIP 内容不一致：{member}")
+                        if not chunk:
+                            break
         archive.replace(output)
     return len(files)
 

@@ -13,12 +13,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QTabWidget, QVBoxLayout, QWidget)
 
 from ..core.events import Events
-from ..core.models import READ_STATUS
+from ..core.models import READ_STATUS, Paper
 from ..services.app_context import AppContext
 from .field_form import PaperFieldForm
 from .file_panel import FilePanel
@@ -71,6 +71,9 @@ class DetailWindow(EventSubscriberMixin, QMainWindow):
 
         self.organize_panel = OrganizePanel(ctx, paper_id)
         lay.addWidget(self.organize_panel)
+        self._organize_timer = QTimer(self)
+        self._organize_timer.setSingleShot(True)
+        self._organize_timer.timeout.connect(self.organize_panel.refresh)
 
         # 分页
         self.tabs = QTabWidget()
@@ -95,8 +98,9 @@ class DetailWindow(EventSubscriberMixin, QMainWindow):
         self._refresh_header()
 
     # ---------- 顶部 ----------
-    def _refresh_header(self) -> None:
-        p = self.ctx.papers.get(self.paper_id)
+    def _refresh_header(self, p: Paper | None = None) -> None:
+        if p is None:
+            p = self.ctx.papers.get(self.paper_id)
         self.title_label.setText(p.title)
         self.setWindowTitle(f"{p.title} - 论文详情")
         for combo, value in ((self.status_combo, p.read_status), (self.rating_combo, p.rating)):
@@ -132,9 +136,9 @@ class DetailWindow(EventSubscriberMixin, QMainWindow):
 
     def _on_paper_changed(self, paper_id=None, **_kw) -> None:
         if self._mine(paper_id):
-            self._refresh_header()
-            self.form.refresh()
-            self.organize_panel.refresh()
+            paper = self.ctx.papers.get(self.paper_id)
+            self._refresh_header(paper)
+            self.form.refresh(paper=paper)
             self.history_panel.refresh()
 
     def _on_paper_deleted(self, paper_id=None, **_kw) -> None:
@@ -157,7 +161,7 @@ class DetailWindow(EventSubscriberMixin, QMainWindow):
             self.note_panel.refresh()
 
     def _on_organize_changed(self, **_kw) -> None:
-        self.organize_panel.refresh()
+        self._organize_timer.start()
 
     def _on_library_changed(self, **_kw) -> None:
         if not self.ctx.papers.exists(self.paper_id):
@@ -168,6 +172,7 @@ class DetailWindow(EventSubscriberMixin, QMainWindow):
         self.file_panel.refresh()
         self.note_panel.refresh()
         self.history_panel.refresh()
+        self._organize_timer.stop()
         self.organize_panel.refresh()
 
     def closeEvent(self, e) -> None:

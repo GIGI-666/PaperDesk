@@ -47,10 +47,10 @@ class PaperTableModel(QAbstractTableModel):
         self.columns = cols
         self.endResetModel()
 
-    def set_papers(self, papers: list[Paper]) -> None:
+    def set_papers(self, papers: list[Paper], *, all_papers: bool = False) -> None:
         self.beginResetModel()
         self.papers = papers
-        self.tag_map = self.ctx.organize.tag_map()
+        self.tag_map = self.ctx.organize.tag_map(None if all_papers else (p.id for p in papers))
         self.endResetModel()
 
     def paper_at(self, row: int) -> Paper | None:
@@ -130,9 +130,9 @@ class PaperTable(QTableView):
         self._apply_widths()
 
     # ---------- 数据 ----------
-    def set_papers(self, papers: list[Paper], keep_selection: bool = True) -> None:
+    def set_papers(self, papers: list[Paper], keep_selection: bool = True, *, all_papers: bool = False) -> None:
         keep = set(self.selected_ids()) if keep_selection else set()
-        self.model_.set_papers(papers)
+        self.model_.set_papers(papers, all_papers=all_papers)
         if keep:
             sm = self.selectionModel()
             sm.blockSignals(True)     # 逐行恢复选中时不要每行都通知一次，最后统一通知

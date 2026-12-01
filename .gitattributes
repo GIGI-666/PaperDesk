@@ -1,5 +1,7 @@
 # 技能源码与发布 ZIP 内的文件内容保持一致。
 论文翻译技能/paper-translate-package/** -text whitespace=cr-at-eol
+# CMD 按 CRLF 解析含中文的启动器，保留仓库和下载包中的原始换行。
+/start.bat -text whitespace=cr-at-eol
 
 *.pdf binary
 *.db binary

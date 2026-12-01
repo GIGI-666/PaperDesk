@@ -16,7 +16,7 @@ import json
 from typing import Iterable
 
 from ..core.models import FieldValue, Paper
-from .database import Database, now_str
+from .database import Database, id_batches, now_str
 
 
 def _to_value(value_text: str, value_json: str | None) -> FieldValue:
@@ -87,45 +87,68 @@ class PaperRepo:
             (field_id,))
         return [(r["paper_id"], _to_value(r["value_text"], r["value_json"])) for r in rows]
 
+    def field_texts(self, field_ids: Iterable[int]) -> Iterable[tuple[int, int, str]]:
+        """顺序读取指定字段的论文 ID、字段 ID 和原文，不装载论文或解析 JSON。"""
+        for ids in id_batches(field_ids):
+            if ids:
+                marks = ",".join("?" * len(ids))
+                rows = self.db.conn.execute(
+                    f"SELECT paper_id, field_id, value_text FROM field_value WHERE field_id IN ({marks}) "
+                    "ORDER BY paper_id, field_id", ids)
+                for pid, fid, text in rows:
+                    yield pid, fid, text
+
     # ---------- 批量读取 ----------
     def load_papers(self, paper_ids: Iterable[int] | None = None,
-                    field_ids: Iterable[int] | None = None) -> list[Paper]:
-        """读取论文及其字段值。
-
-        paper_ids 为 None 表示全部（含已归档）；
-        field_ids 不为 None 时只读取这些字段的值（只需要标题等少数字段时更快更省内存）。
-        """
-        if paper_ids is None:
-            rows = self.db.query("SELECT * FROM paper ORDER BY id")
-        else:
-            ids = list(paper_ids)
-            if not ids:
-                return []
-            marks = ",".join("?" * len(ids))
-            rows = self.db.query(f"SELECT * FROM paper WHERE id IN ({marks})", ids)
-        papers = {r["id"]: Paper(id=r["id"], created_at=r["created_at"],
-                                 updated_at=r["updated_at"], read_status=r["read_status"],
-                                 rating=r["rating"], archived=bool(r["archived"]))
-                  for r in rows}
+                    field_ids: Iterable[int] | None = None, *, include_archived: bool = True,
+                    read_status: str | None = None, min_rating: int = 0) -> list[Paper]:
+        """按库内条件读取论文及所需字段，指定 ID 时保留原顺序与重复项。"""
+        order = None if paper_ids is None else list(paper_ids)
+        if order == []:
+            return []
+        conditions, args = [], []
+        if not include_archived:
+            conditions.append("p.archived=0")
+        if read_status:
+            conditions.append("p.read_status=?")
+            args.append(read_status)
+        if min_rating:
+            conditions.append("p.rating>=?")
+            args.append(min_rating)
+        papers: dict[int, Paper] = {}
+        for ids in id_batches(order):
+            where = conditions.copy()
+            params = args.copy()
+            if ids is not None:
+                where.append(f"p.id IN ({','.join('?' * len(ids))})")
+                params.extend(ids)
+            sql = "SELECT p.id, p.created_at, p.updated_at, p.read_status, p.rating, p.archived FROM paper p"
+            if where:
+                sql += " WHERE " + " AND ".join(where)
+            for pid, created, updated, status, rating, archived in self.db.conn.execute(sql + " ORDER BY p.id", params):
+                papers[pid] = Paper(pid, created, updated, status, rating, bool(archived))
         if not papers:
             return []
 
-        sql, params = "SELECT * FROM field_value", []
-        conds = []
-        if paper_ids is not None:
-            conds.append(f"paper_id IN ({','.join('?' * len(papers))})")
-            params += list(papers)
-        if field_ids is not None:
-            fids = list(field_ids)
-            conds.append(f"field_id IN ({','.join('?' * len(fids))})" if fids else "0")
-            params += fids
-        if conds:
-            sql += " WHERE " + " AND ".join(conds)
-        for v in self.db.query(sql, params):
-            p = papers.get(v["paper_id"])
-            if p is not None:
-                p.values[v["field_id"]] = _to_value(v["value_text"], v["value_json"])
-        # 保持调用方给定的顺序
-        if paper_ids is not None:
-            return [papers[i] for i in ids if i in papers]
-        return list(papers.values())
+        # 列表全量加载顺序读所需字段；小范围检索只读命中行，避免反复解码同一条论文元数据。
+        restrict_ids = order is not None or read_status or min_rating
+        field_groups = list(id_batches(field_ids))
+        for ids in id_batches(papers if restrict_ids else None):
+            for fields in field_groups:
+                if fields == []:
+                    continue
+                where, params = [], []
+                if ids is not None:
+                    where.append(f"paper_id IN ({','.join('?' * len(ids))})")
+                    params.extend(ids)
+                if fields is not None:
+                    where.append(f"field_id IN ({','.join('?' * len(fields))})")
+                    params.extend(fields)
+                sql = "SELECT paper_id, field_id, value_text, value_json FROM field_value"
+                if where:
+                    sql += " WHERE " + " AND ".join(where)
+                for pid, fid, text, encoded in self.db.conn.execute(sql, params):
+                    paper = papers.get(pid)
+                    if paper is not None:
+                        paper.values[fid] = _to_value(text, encoded)
+        return list(papers.values()) if order is None else [papers[i] for i in order if i in papers]

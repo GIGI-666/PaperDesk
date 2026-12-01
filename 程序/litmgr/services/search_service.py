@@ -72,13 +72,8 @@ class SearchService:
         if q.collection_id:
             intersect(self.organize.paper_ids_in_collection(q.collection_id))
         papers = self.papers.list_all(include_archived=q.include_archived, field_ids=needed,
-                                      paper_ids=sorted(candidates) if candidates is not None else None)
-
-        # 3) 状态 / 星级
-        if q.read_status:
-            papers = [p for p in papers if p.read_status == q.read_status]
-        if q.min_rating:
-            papers = [p for p in papers if p.rating >= q.min_rating]
+                                      paper_ids=sorted(candidates) if candidates is not None else None,
+                                      read_status=q.read_status, min_rating=q.min_rating)
 
         # 4) 字段条件
         for c in q.conditions:

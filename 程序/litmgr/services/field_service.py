@@ -76,10 +76,7 @@ class FieldService:
         return f
 
     def by_role(self, role: str) -> FieldDef | None:
-        for f in self.repo.list(include_archived=False):
-            if f.role == role:
-                return f
-        return None
+        return self.repo.by_role(role)
 
     def name_lookup(self) -> dict[str, int]:
         """归一化后的 名称/别名 -> 字段 id。导入识别字段用。"""

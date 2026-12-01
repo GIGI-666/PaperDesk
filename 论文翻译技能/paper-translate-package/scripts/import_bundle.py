@@ -1,7 +1,6 @@
 """将已审阅的单论文文件夹导入指定 PaperDesk 项目自带的文献库。"""
 
 import argparse
-from collections import Counter
 import json
 from pathlib import Path
 import sys
@@ -65,16 +64,28 @@ def import_bundle(project: Path, folder: Path) -> dict:
             members = [*group.cards, *group.translations, *group.pdfs]
             if {entry.path for entry in members} != set(files):
                 raise ValueError("导入预览没有包含成品目录中的全部文件")
-            expected = Counter((entry.kind, entry.subtype, sha256_of(entry.path))
-                               for entry in members)
-            roles = {(kind, subtype) for kind, subtype, _ in expected}
+            # 成品命名规则保证每个角色只有一份文件。
+            expected = {(entry.kind, entry.subtype): sha256_of(entry.path) for entry in members}
 
             def verify_files(paper_id: int) -> None:
                 """按文件种类和 PDF 角色核对内容，允许已有记录附带额外的个人文件。"""
-                stored = Counter((entry.kind, entry.subtype, sha256_of(ctx.files.abs_path(entry)))
-                                 for entry in ctx.files.list(paper_id)
-                                 if (entry.kind, entry.subtype) in roles)
-                if expected - stored:
+                remaining = expected.copy()
+                # 登记过的哈希只影响核对顺序，命中的文件仍逐一从磁盘校验。
+                entries = sorted(ctx.files.list(paper_id),
+                                 key=lambda f: f.sha256 != expected.get((f.kind, f.subtype)))
+                for entry in entries:
+                    role = (entry.kind, entry.subtype)
+                    if role not in remaining:
+                        continue
+                    try:
+                        digest = sha256_of(ctx.files.abs_path(entry))
+                    except FileNotFoundError:
+                        continue
+                    if digest == remaining[role]:
+                        del remaining[role]
+                        if not remaining:
+                            break
+                if remaining:
                     raise ValueError(f"论文 #{paper_id} 的文件种类或内容与成品不一致")
 
             paper_id = item.duplicate_of

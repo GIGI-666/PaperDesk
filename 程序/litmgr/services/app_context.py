@@ -65,7 +65,7 @@ class AppContext:
         self.fields = FieldService(field_repo, paper_repo, search_repo, self.events)
         self.fields.seed_defaults_if_empty()
         self.files = FileService(file_repo, search_repo, self.fs, self.events)
-        self.papers = PaperService(paper_repo, search_repo, log_repo, note_repo,
+        self.papers = PaperService(paper_repo, search_repo, log_repo,
                                    self.fields, self.files, self.events)
         self.search = SearchService(search_repo, organize_repo, self.fields, self.papers)
         self.organize = OrganizeService(organize_repo, self.events)

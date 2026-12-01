@@ -40,6 +40,11 @@ class FieldRepo:
         r = self.db.query_one("SELECT * FROM field_def WHERE id = ?", (field_id,))
         return _row_to_field(r) if r else None
 
+    def by_role(self, role: str) -> FieldDef | None:
+        """使用唯一角色索引读取一个启用的字段。"""
+        row = self.db.query_one("SELECT * FROM field_def WHERE role=? AND archived=0", (role,))
+        return _row_to_field(row) if row else None
+
     def insert(self, f: FieldDef) -> int:
         cur = self.db.execute(
             "INSERT INTO field_def(name,type,options_json,aliases_json,role,group_name,"

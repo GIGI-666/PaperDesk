@@ -44,11 +44,11 @@ class CompareService:
 
     def build(self, paper_ids: list[int], field_ids: list[int] | None = None) -> CompareTable:
         """field_ids 为 None 表示所有（未归档）字段，按字段顺序排列。"""
-        papers = self.papers.get_many(paper_ids)
         all_fields = self.fields.list()
         if field_ids is not None:
             by_id = {f.id: f for f in all_fields}
             all_fields = [by_id[i] for i in field_ids if i in by_id]
+        papers = self.papers.get_many(paper_ids, (f.id for f in all_fields))
         table = CompareTable(papers)
         for f in all_fields:
             ft = get_type(f.type)
