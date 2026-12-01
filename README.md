@@ -1,6 +1,6 @@
-# PaperDesk 文献管理系统
+# PaperDesk 文献管理系统 1.0
 
-<img src="litmgr/assets/app-icon.png" width="80" alt="litmgr 文档叠页与书签图标">
+<img src="程序/litmgr/assets/app-icon.png" width="80" alt="PaperDesk 图标">
 
 本地、离线的个人文献管理桌面工具，面向论文收集、卡片整理、对照阅读和研究笔记。使用 **Python 3.12 + PySide6 6.8.3 + SQLite**，按模块分层，便于继续开发。
 
@@ -9,9 +9,9 @@
 ## 先看哪份教程
 
 - **安装并使用软件**：按本页的“快速开始”和“日常使用”操作。
-- **接手开发**：[开发接手指南](DEVELOPMENT.md)，再读 [模块清单](planning/03_模块清单.md)、[数据库设计](planning/02_数据库设计.md)。
-- **使用/修改翻译技能**：[技能使用说明](skill/论文翻译与卡片技能使用说明.txt)、[技能源码](skill/paper-translate-package/SKILL.md)。
-- **备份、字段分组和环境维护**：[运行与维护说明](planning/06_运行与维护说明.md)。
+- **接手开发**可读[开发接手指南](开发维护/DEVELOPMENT.md)、[模块清单](开发维护/planning/03_模块清单.md)和[数据库设计](开发维护/planning/02_数据库设计.md)。每次开发的修改与验证结果写入[开发日志](开发维护/planning/07_开发日志.md)。
+- **使用或修改翻译技能**可读[技能使用说明](论文翻译技能/论文翻译与卡片技能使用说明.txt)和[技能源码](论文翻译技能/paper-translate-package/SKILL.md)。
+- **备份、字段分组和环境维护**见[运行与维护说明](开发维护/planning/06_运行与维护说明.md)。
 
 ## 当前功能
 
@@ -23,23 +23,15 @@
 - 多条阅读笔记、字段修改历史及撤销；多篇论文按字段对比，差异高亮，可编辑并导出。
 - 导出卡片 TXT、CSV 和 Markdown 对比表；数据库备份与恢复、多窗口、同库单实例保护。
 
-## 仓库里的论文和数据
+## 项目目录
 
-`shared_library/` 保留分出 PaperDesk 时随旧版带来的历史快照。以下统计只描述这份快照。PaperDesk 日常使用的 `文献库/` 从空库开始。
-
-| 内容 | 当前快照 |
-| --- | ---: |
-| 论文 | 8 篇 |
-| PDF（正文及补充材料） | 11 份 |
-| 翻译 Markdown | 8 份 |
-| 已存卡片 TXT | 6 份 |
-| 现行卡片字段 / 字段分组 | 28 / 6 |
-| 论文分组 | 2 个 |
-| 已有数据库备份 | 7 份 |
-
-字段值、阅读状态、星级、阅读历史、修改历史、标签/分组等均保存在 SQLite 中；即使没有独立卡片 TXT，论文也可有数据库里的字段值。当前已有 2 个论文分组，笔记、标签和保存检索的记录数为 0，未另行制造演示记录。
-
-快照由 SQLite 在线备份生成，包含已经提交的数据；论文文件经过哈希检查。详情见 [快照清单](shared_library/snapshot_manifest.json)。运行锁、WAL/SHM 临时文件和日志不属于分享内容；`config.snapshot.json` 保留启动偏好和窗口布局并清空本机路径，供参考，不会自动覆盖你的个人设置。
+| 文件夹 | 内容 |
+| --- | --- |
+| `程序/` | 桌面应用源码、数据库迁移、图标和阅读器资源 |
+| `文献库/` | 当前使用的数据库、论文、翻译、卡片和数据库备份 |
+| `运行数据/` | 设置、日志和阅读缓存 |
+| `论文翻译技能/` | 技能源码、安装包和使用说明 |
+| `开发维护/` | 维护工具、开发指南与 `planning/` 文档 |
 
 日常备份时，请关闭 PaperDesk 后复制整个 `文献库/`。如需连同设置一起保存，也复制 `运行数据/config.json`。Git 默认忽略这两个运行目录。
 
@@ -51,7 +43,7 @@
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe scripts\check_env.py
+.\.venv\Scripts\python.exe "开发维护\工具\check_env.py"
 ```
 
 项目固定使用 PySide6 **6.8.3**。先按 `requirements.txt` 安装；安装依赖需要联网，软件本身及内置公式渲染可离线使用。
@@ -59,7 +51,7 @@ python -m venv .venv
 ### 打开 PaperDesk 文献库
 
 ```powershell
-.\.venv\Scripts\python.exe -m litmgr
+.\.venv\Scripts\python.exe -B -m 程序.litmgr
 ```
 
 双击 `start.bat` 与这条命令使用同一个库。数据库在 `文献库/db/litmgr.db`，每篇论文的 PDF、翻译和卡片在 `文献库/papers/`，数据库备份在 `文献库/backups/`。移动整个项目后，程序按新位置寻找这两个运行目录，Python 虚拟环境和快捷方式可在新位置重建。
@@ -67,7 +59,7 @@ python -m venv .venv
 Windows 用户还可生成带专属图标的启动快捷方式：
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\create_shortcut.py
+.\.venv\Scripts\python.exe "开发维护\工具\create_shortcut.py"
 ```
 
 之后双击项目文件夹里的“PaperDesk”快捷方式启动。快捷方式使用当前电脑的绝对路径，移动项目文件夹后重新生成；快捷方式本身不提交 Git。应用主窗口、详情和阅读等窗口共用同一图标，更新图标后重启软件生效。
@@ -86,7 +78,7 @@ Windows 用户还可生成带专属图标的启动快捷方式：
 
 ## 论文翻译与卡片技能
 
-技能包位于 [skill/paper-translate-package.zip](skill/paper-translate-package.zip)，可编辑源码位于 `skill/paper-translate-package/`。
+在支持技能导入的客户端选择[技能安装包](论文翻译技能/paper-translate-package.zip)，可编辑源码位于 `论文翻译技能/paper-translate-package/`。
 
 在支持技能和文件处理的 ChatGPT 桌面环境导入后，选择“PaperDesk 论文翻译与卡片打包”，发送正文 PDF、可选补充材料 PDF 和最新 TXT 卡片模板即可。
 
@@ -107,6 +99,6 @@ Windows 用户还可生成带专属图标的启动快捷方式：
 
 可直接发送下面这段交接说明：
 
-> 项目地址：https://github.com/GIGI-666/PaperDesk 。请先读 README.md 和 DEVELOPMENT.md，按教程安装依赖后启动。PaperDesk 会在本项目内创建自己的空文献库。仓库还附带一份有独立清单的历史快照。请在自己的 Fork 或独立分支上开发，说明修改内容与测试结果后提交 Pull Request。
+> 项目地址：https://github.com/GIGI-666/PaperDesk 。请先读 README.md 和开发维护目录下的 DEVELOPMENT.md，按教程安装依赖后启动。PaperDesk 会在本项目内创建自己的空文献库。请在自己的 Fork 或独立分支上开发，说明改动与验证结果。
 
-建议协作者在 `codex/功能名` 等独立分支开发，通过 Pull Request 讨论合并。开始前阅读 [开发接手指南](DEVELOPMENT.md)；做性能测试或数据迁移试验时使用文献库副本。
+建议协作者在独立分支开发，通过 Pull Request 讨论合并。开始前阅读[开发接手指南](开发维护/DEVELOPMENT.md)。性能测试和数据迁移试验使用临时库，完成后清理。

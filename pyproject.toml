@@ -1,6 +1,6 @@
 [project]
 name = "paperdesk"
-version = "0.1.0"
+version = "1.0"
 description = "PaperDesk 文献管理系统（本地单机、离线）"
 requires-python = ">=3.10"
 dependencies = [
@@ -11,7 +11,4 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
+dev = ["pytest", "pyflakes"]

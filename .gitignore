@@ -2,17 +2,12 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-scripts/_shots/
-# 日常个人文献库不提交；分享数据仅使用下方明确允许的快照。
-文献库/
+# 日常文献库与运行设置保存在本机。
+/文献库/
 /运行数据/
 *.db
 *.db-wal
 *.db-shm
-
-# 分享快照的主数据库和已有备份明确纳入版本管理。
-!shared_library/db/litmgr.db
-!shared_library/backups/*.db
 
 # 运行锁、日志、机器设置及临时产物不上传。
 *.db-journal
@@ -24,7 +19,6 @@ scripts/_shots/
 .paper-init-*/
 .paper-final-*/
 *.zip.tmp
-.litmgr-snapshot-*/
 .skill-package-*/
 
 # 快捷方式包含本机绝对路径，其他开发者用脚本在各自电脑生成。
