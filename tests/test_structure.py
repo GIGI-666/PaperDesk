@@ -126,8 +126,7 @@ def test_set_show_in_list_publishes_only_columns_event(ctx):
 
 
 # ---------- 主窗口拆分后的面板 ----------
-def test_main_window_panels_and_saved_state(app, ctx, tmp_path, monkeypatch):
-    monkeypatch.setenv("LITMGR_HOME", str(tmp_path / "home"))
+def test_main_window_panels_and_saved_state(app, ctx, tmp_path):
     title = ctx.fields.by_role("title")
     col = ctx.organize.add_collection("甲组")
     a = ctx.papers.create({title.id: "论文A"})
@@ -153,7 +152,7 @@ def test_main_window_panels_and_saved_state(app, ctx, tmp_path, monkeypatch):
         main.close()
         st = cfg.ui_state["main_window"]
         assert st["geometry"] and len(st["split"]) == 3
-        assert (tmp_path / "home" / "config.json").exists()
+        assert (tmp_path / "运行数据" / "config.json").exists()
         main2 = wm.open_main(cfg)
         assert main2.split.sizes()
     finally:

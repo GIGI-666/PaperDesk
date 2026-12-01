@@ -18,12 +18,9 @@
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-from PySide6.QtCore import QByteArray, QProcess, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
+from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QInputDialog,
                                QLabel, QLineEdit, QMainWindow, QMessageBox, QSplitter,
                                QToolBar, QVBoxLayout, QWidget)
 
@@ -40,7 +37,7 @@ from .paper_actions import PaperActions
 from .paper_table import PaperTable
 from .preview_panel import PreviewPanel
 from .recent_menu import RecentReadingMenu
-from .utils import EventSubscriberMixin, guarded, make_button
+from .utils import EventSubscriberMixin, guarded, make_button, open_path
 
 STATE_KEY = "main_window"      # 在 AppConfig.ui_state 里存放本窗口状态的键
 
@@ -111,7 +108,7 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
                               "Ctrl+Shift+N")
         self.a_undo = act("撤销上一次字段修改", self.undo_last, "Ctrl+Z")
         self.a_backup = act("备份与恢复…", self.open_backup)
-        self.a_switch = act("切换文献库…", self.switch_library)
+        self.a_open_library = act("打开文献库文件夹", lambda: open_path(self.ctx.library_path))
         self.a_export_all = act("导出全部论文为 CSV…", pa.export_all_csv)
         self.a_reindex = act("重建全文索引", self.reindex)
         self.a_about = act("关于", self.about)
@@ -126,7 +123,7 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
         m.addMenu(self.recent_menu)
         m.addSeparator()
         for a in (self.a_import, self.a_new, self.a_new_main, None, self.a_export_all,
-                  self.a_backup, self.a_switch, None, self.a_quit):
+                  self.a_backup, self.a_open_library, None, self.a_quit):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("编辑(&E)")
         m.addAction(self.a_undo)
@@ -341,18 +338,6 @@ class MainWindow(EventSubscriberMixin, QMainWindow):
     def reindex(self) -> None:
         self.ctx.papers.reindex_all()
         self.statusBar().showMessage("全文索引已重建", 4000)
-
-    @guarded
-    def switch_library(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "选择（或新建）文献库文件夹", str(self.ctx.library_path))
-        if not d or Path(d) == self.ctx.library_path:
-            return
-        if self.config is not None:
-            self.config.remember_library(d)
-            self.config.save()
-        QMessageBox.information(self, "切换文献库", "将重新启动程序以加载新的文献库。")
-        QProcess.startDetached(sys.executable, ["-m", "litmgr"])
-        QApplication.instance().closeAllWindows()
 
     def about(self) -> None:
         QMessageBox.about(self, "关于", f"{APP_NAME} v{__version__}\n本地单机、离线的个人文献管理系统。")

@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox --disable-gpu")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PySide6.QtCore import QCoreApplication, Qt, QTimer  # noqa: E402
+from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from litmgr.services.app_context import AppContext  # noqa: E402
@@ -21,8 +21,6 @@ from litmgr.services.import_service import ACT_NEW, LabelDecision  # noqa: E402
 from litmgr.ui.utils import apply_app_style  # noqa: E402
 from litmgr.ui.window_manager import WindowManager  # noqa: E402
 
-# 示例数据文件夹（含“论文卡片”“零散论文翻译”子文件夹和若干 PDF）；可用环境变量 LITMGR_SAMPLES 指定
-REAL = Path(os.environ.get("LITMGR_SAMPLES", r"D:\2file\研究生2026.9.7\零散论文"))
 SHOTS = Path(__file__).parent / "_shots"
 
 
@@ -45,15 +43,18 @@ def shot(win, name):
 
 
 def main():
-    if not REAL.exists():
-        sys.exit(f"找不到示例数据文件夹：{REAL}\n请设置环境变量 LITMGR_SAMPLES 指向它。")
+    samples = os.environ.get("LITMGR_SAMPLES")
+    if not samples or not Path(samples).is_dir():
+        sys.exit("请设置 LITMGR_SAMPLES 指向含论文卡片、零散论文翻译和 PDF 的示例目录。")
+    samples_dir = Path(samples)
     tmp = Path(tempfile.mkdtemp(prefix="litmgr_ui_"))
     app = QApplication([])
     apply_app_style(app)
     ctx = AppContext(tmp / "lib")
     wm = WindowManager(ctx)
 
-    plan = ctx.imports.build_plan([REAL / "论文卡片", REAL / "零散论文翻译"] + list(REAL.glob("*.pdf")))
+    sample_files = [samples_dir / "论文卡片", samples_dir / "零散论文翻译", *samples_dir.glob("*.pdf")]
+    plan = ctx.imports.build_plan(sample_files)
     ctx.imports.execute(plan, {u.key: LabelDecision(ACT_NEW) for u in plan.unknown
                                if u.label == "当前发表状态"})
     main_win = wm.open_main(None)
@@ -91,7 +92,7 @@ def main():
 
     from litmgr.ui.import_wizard import ImportWizard
     w = ImportWizard(main_win, ctx)
-    w._add_path(REAL / "论文卡片")
+    w._add_path(samples_dir / "论文卡片")
     w._next()
     shot(w, "09_wizard_preview")
     w._next()

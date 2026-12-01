@@ -1,6 +1,6 @@
 """在项目文件夹中创建带应用图标的 Windows 启动快捷方式。
 
-【作用】让用户双击“文献管理系统”快捷方式启动，启动入口也显示专属图标。
+【作用】让用户双击“PaperDesk”快捷方式启动，启动入口也显示专属图标。
 【职责】使用当前项目的虚拟环境、工作目录和 ICO，保存后重新读取并核对设置。
 【依赖】标准库与 Windows 自带 PowerShell/WScript.Shell；不操作文献库或系统设置。
 【被谁调用】维护者或用户在安装依赖后手动运行，不在应用启动时重复创建。
@@ -29,7 +29,7 @@ def create_shortcut(root: Path) -> Path:
     root = root.resolve()
     pythonw = root / ".venv/Scripts/pythonw.exe"
     icon = root / "litmgr/assets/app-icon.ico"
-    link = root / "文献管理系统.lnk"
+    link = root / "PaperDesk.lnk"
     if not pythonw.is_file() or not icon.is_file():
         raise FileNotFoundError("请先安装项目虚拟环境，并确认应用图标已生成")
     # 编码传递脚本，既兼容 Windows PowerShell 5 的中文，也避免路径参与 shell 展开。
@@ -41,7 +41,7 @@ $shortcut.TargetPath = {ps_quote(pythonw)}
 $shortcut.Arguments = '-m litmgr'
 $shortcut.WorkingDirectory = {ps_quote(root)}
 $shortcut.IconLocation = {ps_quote(str(icon) + ',0')}
-$shortcut.Description = '个人文献管理系统 litmgr'
+$shortcut.Description = 'PaperDesk 文献管理系统'
 $shortcut.Save()
 $check = $shortcutShell.CreateShortcut({ps_quote(link)})
 $result = @{{ target = $check.TargetPath; arguments = $check.Arguments; work = $check.WorkingDirectory; icon = $check.IconLocation }}

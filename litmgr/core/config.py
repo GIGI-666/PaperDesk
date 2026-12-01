@@ -1,11 +1,8 @@
-"""应用配置（文献库位置等）。
+"""PaperDesk 的项目目录和应用配置。
 
-【作用】保存“上次使用的文献库路径”等全局设置，存放在用户目录的 JSON 文件中。
-【职责】
-    - 读取/保存配置
-    - 通过环境变量 LITMGR_HOME 可改变配置目录（测试时用）
+【作用】按源码位置定位文献库，在项目的运行数据目录保存备份和界面偏好。
 【依赖】仅标准库。
-【被谁调用】__main__ 启动流程；ui 的“切换文献库”功能。
+【被谁调用】桌面启动流程、主窗口及项目工具。
 【扩展点】新增全局设置项时在 AppConfig 增加字段即可。
 """
 
@@ -17,23 +14,25 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 
+def project_root() -> Path:
+    """返回当前这份 PaperDesk 源码所在的项目根目录。"""
+    return Path(__file__).resolve().parents[2]
+
+
+def library_dir() -> Path:
+    """返回当前项目专用的文献库目录。"""
+    return project_root() / "文献库"
+
+
 def config_dir() -> Path:
-    """配置目录。优先 LITMGR_HOME，否则 %APPDATA%/litmgr（非 Windows 用 ~/.litmgr）。"""
-    env = os.environ.get("LITMGR_HOME")
-    if env:
-        return Path(env)
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        return Path(appdata) / "litmgr"
-    return Path.home() / ".litmgr"
+    """返回当前项目存放设置、日志和阅读缓存的目录。"""
+    return project_root() / "运行数据"
 
 
 @dataclass
 class AppConfig:
     """全局配置。"""
 
-    library_path: str = ""                       # 当前文献库文件夹
-    recent_libraries: list[str] = field(default_factory=list)
     auto_backup: bool = True                     # 启动时自动备份
     backup_keep: int = 10                        # 最多保留几份自动备份
     ui_state: dict = field(default_factory=dict)  # 界面状态（窗口位置/分栏等），按窗口名分键存放
@@ -66,11 +65,3 @@ class AppConfig:
         tmp = d / "config.json.tmp"
         tmp.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, target)
-
-    def remember_library(self, path: str) -> None:
-        """记录当前文献库并维护最近使用列表。"""
-        self.library_path = path
-        if path in self.recent_libraries:
-            self.recent_libraries.remove(path)
-        self.recent_libraries.insert(0, path)
-        del self.recent_libraries[8:]

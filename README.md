@@ -1,10 +1,10 @@
-# 个人文献管理系统 litmgr
+# PaperDesk 文献管理系统
 
 <img src="litmgr/assets/app-icon.png" width="80" alt="litmgr 文档叠页与书签图标">
 
 本地、离线的个人文献管理桌面工具，面向论文收集、卡片整理、对照阅读和研究笔记。使用 **Python 3.12 + PySide6 6.8.3 + SQLite**，按模块分层，便于继续开发。
 
-本仓库同时交接应用源码、现有论文的数据快照，以及“论文翻译与卡片打包”技能源码和安装包。
+双击项目根目录的 `start.bat` 启动 PaperDesk。它使用同一目录下的 `文献库/` 保存论文和数据库，使用 `运行数据/` 保存本项目的设置、日志和缓存。首次创建的库只有系统字段，论文列表为空。
 
 ## 先看哪份教程
 
@@ -25,7 +25,7 @@
 
 ## 仓库里的论文和数据
 
-`shared_library/` 是一次独立、完整的文献库快照，**用软件打开，不需要重新导入 PDF**。
+`shared_library/` 保留分出 PaperDesk 时随旧版带来的历史快照。以下统计只描述这份快照。PaperDesk 日常使用的 `文献库/` 从空库开始。
 
 | 内容 | 当前快照 |
 | --- | ---: |
@@ -41,16 +41,14 @@
 
 快照由 SQLite 在线备份生成，包含已经提交的数据；论文文件经过哈希检查。详情见 [快照清单](shared_library/snapshot_manifest.json)。运行锁、WAL/SHM 临时文件和日志不属于分享内容；`config.snapshot.json` 保留启动偏好和窗口布局并清空本机路径，供参考，不会自动覆盖你的个人设置。
 
-建议先复制一份快照到仓库外使用，保持 Git 中这份交接基线便于比对。日常个人文献库由软件自身备份，不自动同步到 GitHub。
+日常备份时，请关闭 PaperDesk 后复制整个 `文献库/`。如需连同设置一起保存，也复制 `运行数据/config.json`。Git 默认忽略这两个运行目录。
 
 ## 快速开始（Windows PowerShell）
 
-准备 Python 3.12（64 位）和 Git。本仓库公开，可直接克隆；也可在 GitHub 点击 **Code → Download ZIP** 后解压。
+在 PaperDesk 项目目录打开 PowerShell。首次配置环境时，使用 Python 3.12（64 位）运行以下命令。
 
 ```powershell
-git clone https://github.com/GIGI-666/litmgr.git
-cd litmgr
-py -3.12 -m venv .venv
+python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe scripts\check_env.py
@@ -58,30 +56,13 @@ py -3.12 -m venv .venv
 
 项目固定使用 PySide6 **6.8.3**。先按 `requirements.txt` 安装；安装依赖需要联网，软件本身及内置公式渲染可离线使用。
 
-### 打开随仓库交接的论文
-
-以下复制命令只执行一次；目标已存在时换一个新的目录名，避免把两份文献库合并。
+### 打开 PaperDesk 文献库
 
 ```powershell
-Copy-Item -LiteralPath .\shared_library -Destination ..\litmgr-library -Recurse
-.\.venv\Scripts\python.exe -m litmgr --library ..\litmgr-library
+.\.venv\Scripts\python.exe -m litmgr
 ```
 
-也可以直接查看仓库快照：
-
-```powershell
-.\.venv\Scripts\python.exe -m litmgr --library .\shared_library
-```
-
-直接打开会更新快照中的阅读历史等数据，Git 可能显示数据库已修改；日常试用推荐用前面的副本。
-
-### 使用自己的空文献库
-
-```powershell
-.\.venv\Scripts\python.exe -m litmgr --library ..\my-literature-library
-```
-
-也可双击 `start.bat`，首次选择一个文献库文件夹，之后记住上次位置。命令行 `--library` 优先于上次记录。
+双击 `start.bat` 与这条命令使用同一个库。数据库在 `文献库/db/litmgr.db`，每篇论文的 PDF、翻译和卡片在 `文献库/papers/`，数据库备份在 `文献库/backups/`。移动整个项目后，程序按新位置寻找这两个运行目录，Python 虚拟环境和快捷方式可在新位置重建。
 
 Windows 用户还可生成带专属图标的启动快捷方式：
 
@@ -89,7 +70,7 @@ Windows 用户还可生成带专属图标的启动快捷方式：
 .\.venv\Scripts\python.exe scripts\create_shortcut.py
 ```
 
-之后双击项目文件夹里的“文献管理系统”快捷方式启动。快捷方式使用当前电脑的绝对路径，移动项目文件夹后重新生成；快捷方式本身不提交 Git。应用主窗口、详情和阅读等窗口共用同一图标，更新图标后重启软件生效。
+之后双击项目文件夹里的“PaperDesk”快捷方式启动。快捷方式使用当前电脑的绝对路径，移动项目文件夹后重新生成；快捷方式本身不提交 Git。应用主窗口、详情和阅读等窗口共用同一图标，更新图标后重启软件生效。
 
 ## 日常使用
 
@@ -107,9 +88,9 @@ Windows 用户还可生成带专属图标的启动快捷方式：
 
 技能包位于 [skill/paper-translate-package.zip](skill/paper-translate-package.zip)，可编辑源码位于 `skill/paper-translate-package/`。
 
-在支持技能和文件处理的 ChatGPT 桌面环境导入后，选择“论文翻译与卡片打包”，发送正文 PDF、可选补充材料 PDF 和最新 TXT 卡片模板即可；不用每篇重复粘贴长提示词。若界面需要短文字，写“开始”。
+在支持技能和文件处理的 ChatGPT 桌面环境导入后，选择“PaperDesk 论文翻译与卡片打包”，发送正文 PDF、可选补充材料 PDF 和最新 TXT 卡片模板即可。
 
-输出为一个论文文件夹及 ZIP：原 PDF 副本、可选补充材料、正文与补充材料合并的一份完整翻译 MD、填好的卡片 TXT。脚本负责页码覆盖、字段完整性及文件校验，翻译与事实核对由模型执行。技能随后自动导入当前个人文献库并核对结果，重复论文跳过，未知字段暂存。需要仅交付文件时说明“只打包”。
+输出包括论文文件夹及 ZIP，内含原 PDF 副本、可选补充材料、合并的完整翻译 MD 和填好的卡片 TXT。脚本负责页码覆盖、字段完整性及文件校验，翻译与事实核对由模型执行。请使用本项目自带的技能版本导入 PaperDesk 的 `文献库/`。从独立解压的技能调用导入脚本时，用 `--project` 指定 PaperDesk 项目目录。重复论文跳过，未知字段暂存。只需要交付文件时说明“只打包”。
 
 文件夹、ZIP 和文件前缀均使用从 PDF 正文题名翻译出的完整中文标题，不沿用输入的下载文件名或添加编号。例如：`中文标题.pdf`、`中文标题补充材料.pdf`、`中文标题翻译.md`、`中文标题论文卡片.txt`。
 
@@ -119,13 +100,13 @@ Windows 用户还可生成带专属图标的启动快捷方式：
 
 ## 分享给其他开发者
 
-仓库已公开，直接把链接 `https://github.com/GIGI-666/litmgr` 发给对方即可访问和下载。
+本项目的仓库地址为 [GIGI-666/PaperDesk](https://github.com/GIGI-666/PaperDesk)。上传后，可通过该地址交接代码和已提交的文件。
 
 - **让对方独立开发并把改动交回来**：对方点右上角 **Fork**，克隆自己账号下的副本，开分支修改后提交 **Pull Request** 给本仓库，由维护者查看并合并。这种方式不需要先邀请协作者。
 - **让熟悉的开发者直接在本仓库提交分支**：仓库所有者在 **Settings → Collaborators → Add people** 邀请对方 GitHub 账号。对方接受后可推送开发分支，再通过 Pull Request 合并。
 
 可直接发送下面这段交接说明：
 
-> 项目地址：https://github.com/GIGI-666/litmgr 。请先读 README.md 和 DEVELOPMENT.md，按教程安装 Python 3.12，复制 shared_library 后运行。仓库包含完整源码、现有论文及数据库、翻译技能源码和 ZIP。请在自己的 Fork 或独立分支上开发，说明修改内容与测试结果后提交 Pull Request。
+> 项目地址：https://github.com/GIGI-666/PaperDesk 。请先读 README.md 和 DEVELOPMENT.md，按教程安装依赖后启动。PaperDesk 会在本项目内创建自己的空文献库。仓库还附带一份有独立清单的历史快照。请在自己的 Fork 或独立分支上开发，说明修改内容与测试结果后提交 Pull Request。
 
 建议协作者在 `codex/功能名` 等独立分支开发，通过 Pull Request 讨论合并。开始前阅读 [开发接手指南](DEVELOPMENT.md)；做性能测试或数据迁移试验时使用文献库副本。

@@ -12,4 +12,4 @@
 """
 
 __version__ = "0.1.0"
-APP_NAME = "文献管理系统"
+APP_NAME = "PaperDesk 文献管理系统"

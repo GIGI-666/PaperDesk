@@ -18,7 +18,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
-APP_USER_MODEL_ID = "litmgr.desktop"
+APP_USER_MODEL_ID = "PaperDesk.Desktop"
 log = logging.getLogger(__name__)
 
 

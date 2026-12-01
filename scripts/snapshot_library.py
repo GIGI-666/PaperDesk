@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
+import sys
 import tempfile
 
 
@@ -93,7 +94,8 @@ def snapshot(source: Path, destination: Path, config: Path | None = None) -> dic
             db.close()
         if config:
             settings = json.loads(config.read_text(encoding="utf-8-sig"))
-            settings["library_path"], settings["recent_libraries"] = "", []
+            settings.pop("library_path", None)
+            settings.pop("recent_libraries", None)
             (stage / "config.snapshot.json").write_text(
                 json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         files = {p.relative_to(stage).as_posix(): {"bytes": p.stat().st_size, "sha256": digest(p)}
@@ -111,13 +113,22 @@ def snapshot(source: Path, destination: Path, config: Path | None = None) -> dic
 
 
 def main() -> None:
-    """接收来源、全新目标与可选配置，输出快照计数，失败时返回非零状态。"""
+    """默认从 PaperDesk 项目库生成快照，也接受显式来源和可选配置。"""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from litmgr.core.config import config_dir, library_dir
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("source", type=Path, help="原文献库文件夹，可在原应用运行时读取已提交数据")
+    parser.add_argument("source", type=Path, nargs="?", default=library_dir(),
+                        help="原文献库文件夹，省略时读取本项目的文献库")
     parser.add_argument("destination", type=Path, help="新的快照目录，不能已存在")
     parser.add_argument("--config", type=Path, help="可选的 AppConfig JSON，导出可移植设置副本")
     args = parser.parse_args()
-    report = snapshot(args.source, args.destination, args.config)
+    config = args.config
+    if config is None and args.source.resolve() == library_dir().resolve():
+        project_config = config_dir() / "config.json"
+        if project_config.is_file():
+            config = project_config
+    report = snapshot(args.source, args.destination, config)
     print(json.dumps({key: value for key, value in report.items() if key != "files"},
                      ensure_ascii=True, indent=2))
 

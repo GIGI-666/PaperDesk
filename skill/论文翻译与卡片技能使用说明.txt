@@ -1,7 +1,7 @@
 论文翻译与卡片打包：使用说明
 
-技能名称：论文翻译与卡片打包
-英文标识：paper-translate-package
+技能名称：PaperDesk 论文翻译与卡片打包
+英文标识：paperdesk-translate-package
 技能包：同目录下的 paper-translate-package.zip
 可编辑技能源码：本仓库 skill/paper-translate-package/ 文件夹
 
@@ -9,10 +9,9 @@
 
 在支持技能的 ChatGPT 桌面端打开 Skills（部分界面位于“插件/Plugins → Skills”），
 选择“创建/Create → 从电脑上传/Upload from your computer”，导入同目录技能 ZIP。
-如果当前入口要求选择本地技能目录，使用上面的可编辑技能源码目录。
+如果当前入口要求选择本地技能目录，解压 ZIP 并选择其中的 paperdesk-translate-package 文件夹。
 界面及可用性依账号、工作区和软件版本而异；本地创建文件不等于已经替你上传至账号。
-Codex 用户可把该技能目录复制到个人技能目录，再在新聊天中选择 $paper-translate-package。
-复制前如已有同名技能，先确认要保留或更新哪个版本。
+在本项目内可直接使用仓库自带的技能说明及脚本。需要安装到 Codex 时，使用 ZIP 中的 paperdesk-translate-package 独立目录，可与原版 paper-translate-package 共存。
 
 官方说明：
 https://help.openai.com/en/articles/20001066-skills-in-chatgpt
@@ -20,7 +19,7 @@ https://learn.chatgpt.com/docs/build-skills
 
 二、以后每篇论文怎么用
 
-1. 新开聊天，选择“论文翻译与卡片打包”技能。
+1. 新开聊天，选择“PaperDesk 论文翻译与卡片打包”技能。
 2. 提供正文 PDF；如果有独立补充材料，再提供补充材料 PDF；最后提供最新版论文卡片模板 TXT。
 3. 点击发送即可。完整翻译、填写卡片、合并正文与补充材料译文、保留原 PDF、生成文件夹和 ZIP，
    这些要求都已经写进技能，不需要每次重复输入提示词。技能选择入口也已配好默认请求。
@@ -29,7 +28,7 @@ https://learn.chatgpt.com/docs/build-skills
 文件名或内容能明确区分正文和补充材料时，技能自行识别；只有无法确定时才会向你询问。
 若当前客户端需要输入简短文字才能发送，写“开始”即可，不必粘贴长提示词。
 只有额外要求才需要说明，例如“保存到 D:/……/待导入文献”。
-ChatGPT 用 @ 选择技能；Codex 常用 $paper-translate-package。选择器里显示的中文名称相同。
+ChatGPT 用 @ 选择技能；Codex 常用 $paperdesk-translate-package。
 
 三、会得到什么
 
@@ -44,7 +43,7 @@ ChatGPT 用 @ 选择技能；Codex 常用 $paper-translate-package。选择器�
 
 同时生成“基于Transformer的端到端目标检测.zip”，内含这个论文文件夹。
 翻译文件保持 MD，卡片保持 TXT。PDF 是原文件的字节一致副本，只统一名称便于配对。
-技能生成文件夹和 ZIP 后自动导入当前个人文献库，核对入库结果。应用已打开时使用导入向导，关闭时调用同一导入服务。已有论文按查重结果跳过。只需要文件时可说“只打包”。
+技能生成文件夹和 ZIP 后自动导入 PaperDesk 项目下的“文献库”，核对入库结果。应用已打开时核对窗口显示的完整库路径并使用导入向导，关闭时调用同一导入服务。从项目外使用技能时，导入命令加 --project 并提供 PaperDesk 的根目录。已有论文按查重结果跳过。只需要文件时可说“只打包”。
 不要把技能 ZIP、模板、工作目录或多篇论文共同的父目录当作这一篇的导入文件夹。
 
 四、以后增删改卡片字段
@@ -69,5 +68,5 @@ ChatGPT 用 @ 选择技能；Codex 常用 $paper-translate-package。选择器�
 脚本检查原 PDF 哈希、模板字段、分段页码覆盖和输出集合；准确性、公式及表格仍需模型对照原 PDF 审阅。
 未完成全部来源页或卡片缺字段时，脚本会拒绝生成正式成品。
 
-这个技能由 GPT 进行阅读、翻译和填写，打包脚本负责文件和检查，自动导入脚本使用 litmgr 自身的 Python 环境，
+这个技能由 GPT 进行阅读、翻译和填写，打包脚本负责文件和检查，自动导入脚本使用 PaperDesk 自身的 Python 环境，
 不需要额外付费 API。使用的聊天需要具有 PDF 阅读、必要页面查看及文件写入能力。

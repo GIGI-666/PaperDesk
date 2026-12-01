@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import html
-import tempfile
 from pathlib import Path
 
 import shiboken6
@@ -24,6 +23,8 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+
+from ..core.config import config_dir
 
 KATEX_DIR = Path(__file__).resolve().parent.parent / "assets" / "katex"
 
@@ -144,8 +145,8 @@ class MarkdownViewer(QWidget):
         lay.addLayout(bar)
         self.web = QWebEngineView()
         lay.addWidget(self.web, 1)
-        self._dir = Path(tempfile.gettempdir()) / "litmgr_view"
-        self._dir.mkdir(exist_ok=True)
+        self._dir = config_dir() / "阅读缓存"
+        self._dir.mkdir(parents=True, exist_ok=True)
         _prune_cache(self._dir)
         # 阅读位置：用“滚动比例(0~1)”表示，缩放后也仍然对得上
         self._frac = 0.0

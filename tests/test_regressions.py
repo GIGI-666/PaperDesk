@@ -256,19 +256,45 @@ def test_safe_filename_reserved_names():
     assert safe_filename("abc") == "abc"
 
 
-def test_config_atomic_save_and_tolerant_load(tmp_path, monkeypatch):
+def test_config_atomic_save_and_tolerant_load(tmp_path):
     from litmgr.core.config import AppConfig
-    monkeypatch.setenv("LITMGR_HOME", str(tmp_path))
-    c = AppConfig()
-    c.remember_library("X")
+    settings = tmp_path / "运行数据"
+    c = AppConfig(backup_keep=3)
     c.save()
-    assert not (tmp_path / "config.json.tmp").exists()
-    assert AppConfig.load().library_path == "X"
-    (tmp_path / "config.json").write_text("[1,2]", encoding="utf-8")
-    assert AppConfig.load().library_path == ""
-    (tmp_path / "config.json").write_text('{"ui_state": 5, "backup_keep": "x"}', encoding="utf-8")
+    assert not (settings / "config.json.tmp").exists()
+    assert AppConfig.load().backup_keep == 3
+    (settings / "config.json").write_text("[1,2]", encoding="utf-8")
+    assert AppConfig.load().backup_keep == 10
+    (settings / "config.json").write_text('{"ui_state": 5, "backup_keep": "x"}', encoding="utf-8")
     cfg = AppConfig.load()
     assert cfg.ui_state == {} and cfg.backup_keep == 10
+
+
+def test_paperdesk_keeps_library_and_settings_in_its_project(tmp_path, monkeypatch, capsys):
+    """旧系统的配置、当前工作目录和命令行都不能让 PaperDesk 写进外部库。"""
+    from litmgr.__main__ import main
+    from litmgr.core.config import AppConfig, config_dir, library_dir, project_root
+
+    old_home = tmp_path / "旧系统" / "litmgr"
+    old_home.mkdir(parents=True)
+    old_config = old_home / "config.json"
+    old_config.write_text('{"library_path": "旧库", "backup_keep": 2}', encoding="utf-8")
+    monkeypatch.setenv("LITMGR_HOME", str(old_home))
+    monkeypatch.setenv("APPDATA", str(old_home.parent))
+    monkeypatch.chdir(old_home)
+    assert project_root() == tmp_path
+    assert library_dir() == tmp_path / "文献库"
+    assert config_dir() == tmp_path / "运行数据"
+    assert AppConfig.load().backup_keep == 10
+
+    with pytest.raises(SystemExit) as err:
+        main(["--library", str(old_home / "旧库")])
+    assert err.value.code == 2
+    assert str(library_dir()) in capsys.readouterr().err
+    assert not (old_home / "旧库").exists()
+    AppConfig(backup_keep=7).save()
+    assert AppConfig.load().backup_keep == 7
+    assert old_config.read_text(encoding="utf-8") == '{"library_path": "旧库", "backup_keep": 2}'
 
 
 def test_add_file_recopies_truncated_target(ctx, tmp_path):

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import re
 import tempfile
 import zipfile
 
@@ -18,10 +19,15 @@ import zipfile
 def package(source: Path, output: Path) -> int:
     """校验源技能并打包到指定 ZIP，返回文件数；拒绝把输出写进技能源码目录。"""
     source, output = source.resolve(), output.resolve()
-    if not (source / "SKILL.md").is_file():
+    manifest = source / "SKILL.md"
+    if not manifest.is_file():
         raise ValueError("技能缺少 SKILL.md")
     if output.is_relative_to(source):
         raise ValueError("输出 ZIP 必须放在技能源码目录外")
+    # 安装目录使用技能清单中的标识，让 PaperDesk 与原项目的技能可同时安装。
+    header = manifest.read_text(encoding="utf-8").split("---", 2)
+    name = re.search(r"^name: ([a-z0-9]+(?:-[a-z0-9]+)*)$", header[1], re.M) if len(header) == 3 else None
+    package_dir = Path(name.group(1) if name else source.name)
     files = sorted(p for p in source.rglob("*") if p.is_file()
                    and not {"__pycache__", ".git"}.intersection(p.relative_to(source).parts)
                    and p.suffix != ".pyc")
@@ -30,14 +36,14 @@ def package(source: Path, output: Path) -> int:
         archive = Path(temp) / "skill.zip"
         with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as z:
             for file in files:
-                z.write(file, arcname=(Path(source.name) / file.relative_to(source)).as_posix())
+                z.write(file, arcname=(package_dir / file.relative_to(source)).as_posix())
         with zipfile.ZipFile(archive) as z:
             if z.testzip() is not None or len(z.namelist()) != len(files):
                 raise ValueError("技能 ZIP 完整性检查失败")
             for file in files:
-                name = (Path(source.name) / file.relative_to(source)).as_posix()
-                if z.read(name) != file.read_bytes():
-                    raise ValueError(f"ZIP 内容不一致：{name}")
+                member = (package_dir / file.relative_to(source)).as_posix()
+                if z.read(member) != file.read_bytes():
+                    raise ValueError(f"ZIP 内容不一致：{member}")
         archive.replace(output)
     return len(files)
 

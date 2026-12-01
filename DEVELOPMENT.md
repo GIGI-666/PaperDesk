@@ -2,7 +2,7 @@
 
 ## 一、先建立可工作的基线
 
-按 [README](README.md) 安装 Python 3.12 与 `requirements.txt`，运行环境自检，然后在随仓库提供的文献库副本中确认主窗口、详情和 PDF/翻译双栏能打开。
+按 [README](README.md) 安装 Python 3.12 与 `requirements.txt`，运行环境自检，再双击 `start.bat` 确认 PaperDesk 主窗口能打开。人工测试导入、删除和恢复时，可在项目副本中使用合成论文。
 
 项目目前以 Windows 验证为主；其他系统可按相同 Python 包结构运行，但需要自行验证 QtPdf/QtWebEngine 的系统依赖。
 
@@ -16,7 +16,7 @@ $env:QTWEBENGINE_CHROMIUM_FLAGS='--no-sandbox --disable-gpu'
 .\.venv\Scripts\python.exe -m pyflakes litmgr tests
 ```
 
-当前应用、分享工具、技能命名及窗口图标测试基线为 **61 项通过**，导入测试使用固定临时小样，不依赖原维护者的私人目录。Qt 离屏平台不指定字体目录可能无法加载字体，导致测试 PDF 没有可搜索文字；不要把这个环境问题误当搜索功能回归。
+导入测试使用临时小样。Qt 离屏平台需要字体目录，以便测试 PDF 生成可搜索的文字。
 
 上述环境变量只用于当前测试终端。测试后新开一个 PowerShell 运行真实 GUI，或移除这些设置：
 
@@ -40,6 +40,8 @@ tests/        核心、导入、回归、阅读历史和界面测试
 scripts/      环境检查、性能剖析、分享快照和技能打包
 skill/        技能源码、ZIP、使用说明
 shared_library/  交接的完整文献库快照
+文献库/       PaperDesk 当前使用的数据库、论文、附件和备份
+运行数据/     本项目的配置、日志和阅读缓存
 ```
 
 严格遵循 `ui → services → storage → core`；`importers` 只依赖 `core`。界面不写 SQL，不让底层反向引用窗口。
@@ -64,16 +66,16 @@ shared_library/  交接的完整文献库快照
 
 `shared_library/` 的数据库、PDF、翻译、原始卡片及历史备份组成一个整体。不要只分享数据库或只分享 PDF 后期待还原同一状态。
 
-- **推荐日常开发**：复制 `shared_library/` 到仓库外的新目录，用 `--library` 指向副本。
+- **日常开发**：程序通过 `litmgr.core.config.library_dir()` 定位本项目的 `文献库/`。测试和迁移试验使用临时目录或完整的项目副本。
 - **更新分享快照**：先退出正在编辑数据的操作，确保字段和笔记已保存；应用可保持运行，脚本通过 SQLite 在线备份读取已提交数据。
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\snapshot_library.py D:\my-library ..\litmgr-snapshot-new
+.\.venv\Scripts\python.exe scripts\snapshot_library.py .\PaperDesk-snapshot-new
 ```
 
-可选附加 `--config` 指向自己的 `config.json`，导出设置副本；脚本清除其中本机库路径，保留偏好和窗口状态。命令拒绝覆盖已有目标。
+该命令读取本项目的文献库与已有配置，并写入全新的目标目录。也可传入显式的来源、目标和可选 `--config`。导出的设置保留偏好和窗口状态。
 
-检查新目录 `snapshot_manifest.json` 的论文数、字段数、文件数及哈希，启动其副本确认后，再由维护者在独立分支替换仓库中的 `shared_library/` 并提交。数据库二进制无法像代码一样逐行合并；多人不要并行提交各自的日常数据库。
+检查新目录 `snapshot_manifest.json` 的论文数、字段数、文件数及哈希。如需在界面复核，可以在独立的项目副本中将快照复制成该副本的 `文献库/` 再启动。现有 `shared_library/` 保存继承的历史数据，维护时注意保留。
 
 快照脚本会验证数据库完整性、外键、登记文件和 SHA-256，排除锁、WAL/SHM/journal 和日志。若原文件在拍快照过程中变化，重新生成新快照；不要为了绕过检查去改清单哈希。
 
@@ -81,14 +83,14 @@ shared_library/  交接的完整文献库快照
 
 ## 五、修改并重新打包技能
 
-共享的可编辑版本在 `skill/paper-translate-package/`：
+PaperDesk 专用技能的标识为 `paperdesk-translate-package`，可编辑版本在 `skill/paper-translate-package/`。
 
 - `SKILL.md`：输入、默认任务、全文翻译和交付流程。
 - `references/translation-rules.md`：用户翻译要求。
 - `references/litmgr-format.md`：导入兼容约定。
 - `assets/card-template.txt`：初始模板快照；实际使用优先读当次模板。
 - `scripts/paper_bundle.py`：标准库工具，负责快照、分段登记、卡片和最终文件包，不调用模型 API。
-- `scripts/import_bundle.py`：使用 litmgr 环境读取当前库配置，取得同库锁后调用 ImportService，返回论文 ID 并核验关联文件。当前库已打开时技能使用桌面导入向导。
+- `scripts/import_bundle.py`：使用 PaperDesk 的环境定位项目内文献库，取得同库锁后调用 ImportService，返回论文 ID 并核验关联文件。当前库已打开时，通过 PaperDesk 的桌面导入向导完成操作。
 - 新任务名称由 `--title-zh` 自动生成，使用从 PDF 正文题名翻译出的完整中文标题；输入下载名不参与命名，也不额外加 arXiv 编号或年月。保留翻译 MD 和卡片 TXT 格式；`--stem` 可省略，提供不同前缀会被拒绝。
 - `agents/openai.yaml`：显示名称与默认请求。
 
@@ -103,7 +105,7 @@ shared_library/  交接的完整文献库快照
 
 ## 六、提交改动的流程
 
-原维护者已授权代理在每次完成应用或技能修改后，提交并推送到本仓库，并从实际文献库刷新 `shared_library/`，同步新增论文、字段和其他业务数据。具体持久约定见 [AGENTS.md](AGENTS.md)。这发生在代理处理任务时，应用本身没有后台自动上传；单独新增论文后可要求代理“同步文献库”。
+PaperDesk 的同步目标和数据范围见 [AGENTS.md](AGENTS.md)。请在首次上传和后续推送前核对远程地址属于 GIGI-666/PaperDesk。
 
 ```powershell
 git switch -c codex/your-feature

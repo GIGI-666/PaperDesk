@@ -1,4 +1,4 @@
-"""用本机 litmgr 的导入服务将已审阅的单论文文件夹导入当前配置的库。"""
+"""将已审阅的单论文文件夹导入指定 PaperDesk 项目自带的文献库。"""
 
 import argparse
 from collections import Counter
@@ -23,21 +23,25 @@ def package_files(folder: Path) -> list[Path]:
 def import_bundle(project: Path, folder: Path) -> dict:
     """遵守桌面程序的同库锁，在事务导入后核对库内文件内容。"""
     files = package_files(folder)
+    project = project.resolve()
     if not (project / "litmgr/services/import_service.py").is_file():
-        raise ValueError("请指定本机 litmgr 应用源码目录")
+        raise ValueError("请用 --project 指定 PaperDesk 项目根目录")
     sys.path.insert(0, str(project))
+    try:
+        from litmgr.core.config import library_dir, project_root
+    except ImportError as exc:
+        raise ValueError("所选项目缺少 PaperDesk 独立文献库配置，请核对 --project") from exc
+    if project_root().resolve() != project:
+        raise ValueError("当前加载的程序与所选 PaperDesk 项目不一致")
+    library = library_dir()
+    if not (library / "db/litmgr.db").is_file():
+        raise ValueError(f"请先启动 PaperDesk 初始化项目文献库：{library}")
+
     from PySide6.QtCore import QLockFile
-    from litmgr.core.config import AppConfig
     from litmgr.services.app_context import AppContext
     from litmgr.services.import_service import LabelDecision
     from litmgr.storage.library_fs import sha256_of
 
-    configured = AppConfig.load().library_path
-    if not configured or not Path(configured).is_absolute():
-        raise ValueError("litmgr 尚未配置当前文献库的绝对路径")
-    library = Path(configured).resolve()
-    if library == project / "shared_library" or not (library / "db/litmgr.db").is_file():
-        raise ValueError("当前配置未指向现有个人文献库")
     lock = QLockFile(str(library / ".litmgr.lock"))
     if not lock.tryLock(200):
         raise RuntimeError(f"无法取得文献库锁，请使用该库已打开的导入向导：{library}")
@@ -75,10 +79,17 @@ def import_bundle(project: Path, folder: Path) -> dict:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", required=True, type=Path, help="已安装的 litmgr 项目目录")
+    parser.add_argument("--project", type=Path,
+                        help="PaperDesk 项目根目录（随项目使用时自动定位，单独解压后请指定）")
     parser.add_argument("folder", type=Path, help="finalize 返回的成品文件夹")
     args = parser.parse_args()
+    project = args.project
+    if project is None:
+        skill_parent = Path(__file__).resolve().parents[2]
+        if skill_parent.name != "skill":
+            parser.error("单独使用技能时请用 --project 指定 PaperDesk 项目根目录")
+        project = skill_parent.parent
     try:
-        print(json.dumps(import_bundle(args.project.resolve(), args.folder.resolve()), ensure_ascii=False))
+        print(json.dumps(import_bundle(project, args.folder.resolve()), ensure_ascii=False))
     except (ImportError, OSError, ValueError, RuntimeError) as error:
         sys.exit(str(error))
